@@ -42,7 +42,7 @@ class OauthtelegramController extends Controller
 		$model=new LoginForm;
 		$model->username = $auth_data['email'];
 		$model->password = $auth_data['id'];
-		$model->oauth_provider = 'telegram';
+		$model->oauth_provider = $auth_data['oauth_provider'];
 		//
 
 		if ($model->validate() && $model->login()) {
@@ -57,7 +57,7 @@ class OauthtelegramController extends Controller
 	{
 		$model = BoltUsers::find()
     ->where([
-			'oauth_provider'=>'telegram',
+			'oauth_provider'=>$auth_data['oauth_provider'],
 			'oauth_uid'=>$auth_data['id'],
 		])
     ->one();
@@ -71,14 +71,16 @@ class OauthtelegramController extends Controller
 			$model->ga_secret_key = null;
 			$model->activation_code = '0';
 			$model->status_activation_code = 1;
-			$model->oauth_provider = 'telegram';
+			$model->oauth_provider = $auth_data['oauth_provider'];
 			$model->oauth_uid = $auth_data['id'];
+			$model->authKey = Yii::$app->security->generateRandomString();
+			$model->accessToken = Yii::$app->getSecurity()->generatePasswordHash($model->getAuthKey());
 
 			if ($model->save()){
 				$social = new BoltSocialusers();
-				$social->oauth_provider = 'telegram';
+				$social->oauth_provider = $auth_data['oauth_provider'];
 				$social->oauth_uid = $auth_data['id'];
-				$social->id_user = $model->id_user;
+				$social->id_user = $model->id;
 				$social->first_name = (isset($auth_data['first_name']) ? $auth_data['first_name'] : '');
 				$social->last_name = (isset($auth_data['last_name']) ? $auth_data['last_name'] : '');
 				$social->username = (isset($auth_data['username']) ? $auth_data['username'] : '');
@@ -103,14 +105,14 @@ class OauthtelegramController extends Controller
 				$social = new BoltSocialusers();
 			}
 
-			$social->oauth_provider = 'telegram';
+			$social->oauth_provider = $auth_data['oauth_provider'];
 			$social->oauth_uid = $auth_data['id'];
 			$social->id_user = $model->id;
 			$social->first_name = (isset($auth_data['first_name']) ? $auth_data['first_name'] : '');
 			$social->last_name = (isset($auth_data['last_name']) ? $auth_data['last_name'] : '');
 			$social->username = (isset($auth_data['username']) ? $auth_data['username'] : '');
 			$social->email = $auth_data['email'];
-			$social->picture = (isset($auth_data['photo_url']) ? $auth_data['photo_url'] : '');
+			$social->picture = (isset($auth_data['photo_url']) ? $auth_data['photo_url'] : 'css/images/anonymous.png');
 			if (!($social->save())){
 				echo "<pre>".print_r($social,true)."</pre>";
 				exit;
