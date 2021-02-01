@@ -3,20 +3,18 @@ namespace app\controllers;
 
 use Yii;
 use yii\web\Controller;
-
 use yii\base\Model;
 use yii\db\ActiveRecord;
-
 use app\models\BoltUsers;
 use app\models\BoltSocialusers;
 use app\models\LoginForm;
-
 use yii\helpers\Json;
 use yii\helpers\Url;
 
+use jambtc\oauthgoogle;
 
 Yii::$classMap['settings'] = Yii::getAlias('@packages').'/settings.php';
-Yii::$classMap['google'] = Yii::getAlias('@packages').'/OAuth/oauth-google/google.php';
+// Yii::$classMap['google'] = Yii::getAlias('@packages').'/OAuth/oauth-google/google.php';
 
 class OauthgoogleController extends Controller
 {
@@ -34,7 +32,7 @@ class OauthgoogleController extends Controller
 			exit(1);
 		}
 
-		$login = new \google(false);
+		$login = new \jambtc\oauthgoogle\google(false);
 		$auth_data = $_GET;
 
 		$auth_data['oauth_provider'] = 'google';
