@@ -14,6 +14,8 @@ Yii::$classMap['logo'] = Yii::getAlias('@packages').'/logo.php';
 Yii::$classMap['settings'] = Yii::getAlias('@packages').'/settings.php';
 
 AppAsset::register($this);
+
+
 ?>
 <?php $this->beginPage() ?>
 <!DOCTYPE html>
@@ -34,7 +36,7 @@ AppAsset::register($this);
   	<link href="https://fonts.googleapis.com/css?family=Nunito:300,400,600,700,900" rel="stylesheet">
 
     <!-- Fontawesome font file css -->
-  	<link rel="stylesheet" type="text/css" href="css/font-awesome.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.2/css/all.min.css" integrity="sha512-HK5fgLBL+xu6dm/Ii3z4xhlSUyZgTT9tuc/hSrtw6uzJOvgRr2a9jyxxT1ely+B+xFAmJKVSTbpM/CuL7qxO8w==" crossorigin="anonymous" />
 
     <?php $this->head() ?>
 
@@ -44,60 +46,24 @@ AppAsset::register($this);
 </head>
 <body>
 <?php $this->beginBody() ?>
+<?php $this->beginContent('@app/views/layouts/base.php') ?>
 
-<div class="wrap">
-    <?php
 
-    // if (Yii::$app->user->getIsGuest()) {
-      NavBar::begin([
-        // 'brandLabel' => Yii::$app->name,
-        'brandLabel' => Html::img('@web/css/images/logo.png', [
-          'alt'=>Yii::$app->name,
-          'style' => 'width: 45px; display: inline;',
-          ]). '<span style="margin-left: 10px;">'.Yii::$app->name.'</span>',
-        'brandUrl' => Yii::$app->homeUrl,
-        'options' => [
-          // 'class' => 'navbar-inverse navbar-fixed-top',
-          'class' => 'navbar navbar-expand-lg navbar-light bg-light',
-        ],
-      ]);
-      echo Nav::widget([
-        'options' => [
-          'class' => 'navbar-nav navbar-right'
-        ],
-        'items' => [
-          ['label' => 'Home', 'url' => ['/site/index']],
-          ['label' => 'About', 'url' => ['/site/about']],
-          ['label' => 'Contact', 'url' => ['/site/contact']],
-          Yii::$app->user->isGuest ? (
-            ['label' => 'Login', 'url' => ['/site/login']]
-            ) : (
-              '<li>'
-              . Html::beginForm(['/site/logout'], 'post')
-              . Html::submitButton(
-                'Logout (' . Yii::$app->user->identity->username . ')',
-                ['class' => 'btn btn-link logout']
-                )
-                . Html::endForm()
-                . '</li>'
-                )
-              ],
-            ]);
-            NavBar::end();
-    // } else {
-    //   include 'navmenu.php';
-    // }
-
-    ?>
-
-    <div class="container">
+<main class="d-flex">
+    <?php echo $this->render('_sidebar'); ?>
+    <div class="content-wrapper">
         <?= Breadcrumbs::widget([
             'links' => isset($this->params['breadcrumbs']) ? $this->params['breadcrumbs'] : [],
         ]) ?>
         <?= Alert::widget() ?>
         <?= $content ?>
     </div>
-</div>
+</main>
+
+
+
+
+<?php $this->endContent() ?>
 
 <footer class="footer">
     <div class="container">
