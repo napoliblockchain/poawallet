@@ -6,5 +6,5 @@ return [
     'senderName' => 'Example.com mailer',
     'logoApplicazione' => '/css/images/logo.png',
     'website' => 'www.example.test',
-    'adminName' => 'admin',
+    'adminName' => 'Napoli Blockchain',
 ];
