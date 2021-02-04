@@ -7,6 +7,4 @@ return [
     'logoApplicazione' => '/css/images/logo.png',
     'website' => 'www.example.test',
     'adminName' => 'admin',
-
-    'libsPath' => dirname(__FILE__).DIRECTORY_SEPARATOR.'../../yii2-packages',
 ];
