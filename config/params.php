@@ -7,4 +7,5 @@ return [
     'logoApplicazione' => '/css/images/logo.png',
     'website' => 'www.example.test',
     'adminName' => 'Napoli Blockchain',
+    'encryptionFile' => dirname(__FILE__).'/encrypt.json'
 ];

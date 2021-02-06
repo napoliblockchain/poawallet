@@ -49,7 +49,7 @@ AppAsset::register($this);
 <?php $this->beginContent('@app/views/layouts/base.php') ?>
 
 
-<main class="d-flex">
+<main class="">
     <?php echo $this->render('_sidebar'); ?>
     <div class="content-wrapper">
         <?= Breadcrumbs::widget([
@@ -69,6 +69,7 @@ AppAsset::register($this);
 <?php $this->endBody() ?>
 <!-- Template global script file. requared all pages -->
 <script src="js/global.script.js"></script>
+
 
 
 <!-- Call Service Worker-->
