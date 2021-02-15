@@ -4,7 +4,7 @@ namespace app\controllers;
 
 use Yii;
 use app\models\BoltTokens;
-use app\models\BoltTokensSearch;
+use app\models\search\BoltTokensSearch;
 use app\models\BoltWallets;
 use yii\web\Controller;
 use yii\web\NotFoundHttpException;
