@@ -20,12 +20,15 @@ class AppAsset extends AssetBundle
     public $basePath = '@webroot';
     public $baseUrl = '@web';
     public $css = [
+        'css/global.style.css',
         'css/site.css',
+        'css/yiipager.css'
     ];
     public $js = [
-        'js/pincode-global.js',
-        'js/pincode-settings.js',
-        'js/notifications.js'
+        'js/global.script.js',
+        // 'js/pincode-global.js',
+        // 'js/pincode-settings.js',
+        // 'js/notifications.js'
     ];
     public $depends = [
         'yii\web\YiiAsset',
