@@ -17,7 +17,7 @@ $options = [
     'higherError' => Yii::t('lang','Amount is higher than Balance.'),
     'recipientError' => Yii::t('lang','Recipient address not entered.'),
     'htmlTransactionBody' => '<div class="alert alert-warning">
-                                <p class="generating">Generating transaction...</p>
+                                <p class="generating">'.Yii::t('lang','Generating transaction...').'</p>
                                 </div>',
     //'textClose' => Yii::t('lang','Close'),
     // ...
@@ -40,7 +40,7 @@ $wallet_restore = <<<JS
     }
 
     var sendForm = document.querySelector('#send-form');
-    var stepButton = document.querySelector('#stepwizard_step1_save');
+    var stepButton = document.querySelector('#getCheckedButton1');
     var submitButton = document.querySelector('.pay-submit');
 
     stepButton.addEventListener('click', function(event){
@@ -106,10 +106,10 @@ $wallet_restore = <<<JS
             				data: sendPost,
             				dataType: "json",
                             beforeSend: function() {
-        						$('.card-body').hide();
-                                $('.wizard-inner').html('');
                                 $('.pay-submit').hide();
-        						$('.card-body').after(yiiOptions.htmlTransactionBody);
+                                $('.hide-text').hide();
+                                $('.transaction-details').show();
+        						$('.transaction-details').after(yiiOptions.htmlTransactionBody);
         					},
             				success:function(data){
             					console.log('[send]: data from generate-transaction controller',data);
