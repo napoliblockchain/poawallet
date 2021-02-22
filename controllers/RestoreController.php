@@ -108,19 +108,17 @@ class RestoreController extends Controller
 		}
 
 		if ($formModel->load(Yii::$app->request->post()) && $formModel->validate()) {
-			// se sono giunto qui, l'indirizzo dell'utente non doveva essere in tabella.
-			// quindi ne salvo uno nuovo...
-
+			// se sono giunto qui, l'indirizzo dell'utente non doveva essere in tabella
+			// oppure non corrisponde a quello salvato in indexedDB
 			$boltWallet = BoltWallets::find()->where( [ 'id_user' => Yii::$app->user->id ] )->one();
-
-
 			if(null === $boltWallet) {
 			  //doesn't exist so create record
 				$boltWallet = new BoltWallets;
 				$boltWallet->id_user = Yii::$app->user->id;
+				$block = Yii::$app->Erc20->getBlockInfo();
+				$boltWallet->blocknumber = $block->number;
 			}
 			$boltWallet->wallet_address = Yii::$app->request->post('WizardWalletForm')['address'];
-			$boltWallet->blocknumber = '0x0';
 
 			if ($boltWallet->save())
         		return $this->redirect(['/wallet/index']);
