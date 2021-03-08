@@ -64,27 +64,59 @@ $this->registerJs(
             'id' => 'login-form',
             'layout' => 'horizontal',
             'fieldConfig' => [
-                'template' => "{label}\n<div class=\"col-lg-12\">{input}</div>\n<div class=\"col-lg-12\">{error}</div>",
-                'labelOptions' => ['class' => 'col-lg-1 control-label'],
-            ],
+        		'template' => "{label}\n<div class=\"col-lg-12\">{input}</div>\n{error}\n<div class=\"col-lg-8\">{error}</div>",
+        		'labelOptions' => ['class' => 'col-lg-1 control-label'],
+        	],
         ]); ?>
 
-        <?= $form->field($model, 'username')->textInput(['autofocus' => false, 'autocomplete'=>"off"]) ?>
-        <?= $form->field($model, 'password')->passwordInput(['autocomplete'=>"new-password"]) ?>
+        <?php $fieldOptions1 = [
+            'inputTemplate' => '
+                                <div class="form-row-group with-icons">
+                                    <div class="form-row no-padding">
+                                        <i class="fa fa-envelope"></i>
+                                        {input}
+                                    </div>
+                                </div>',
+            'inputOptions' => ['class' => ['widget' => 'form-element']]
 
-        <div class="form-mini-divider"></div>
+        ];
+          ?>
+          <?php $fieldOptions2 = [
+              'inputTemplate' => '
+                                  <div class="form-row-group with-icons">
+                                      <div class="form-row no-padding">
+                                          <i class="fa fa-lock"></i>
+                                          {input}
+                                      </div>
+                                  </div>',
+              'inputOptions' => ['class' => ['widget' => 'form-element']]
+
+          ];
+            ?>
+
+        <?= $form->field($model, 'username', $fieldOptions1)->textInput(['autofocus' => false, 'autocomplete'=>"off"]) ?>
+        <?= $form->field($model, 'password', $fieldOptions2)->passwordInput(['autocomplete'=>"new-password"]) ?>
+
         <div class="txt-left">
             <?= $form->errorSummary($model, ['id' => 'error-summary','class'=>'col-lg-12']) ?>
         </div>
 
+        <div class="form-row text-center mt-15 mb-5 text-light">
+          <a style="color: #dee2e6;" href="forgot-password.html" data-loader="show">Forgot password?</a>
+        </div>
+
+        <div class="form-mini-divider"></div>
+
+
         <div class="form-group row">
             <div class="col-lg-offset-1 col-lg-11">
-                <?= Html::submitButton('Login', ['class' => 'btn btn-primary', 'name' => 'login-button']) ?>
+                <?= Html::submitButton(Yii::t('app','Login with email'), ['class' => 'button circle block orange', 'name' => 'login-button']) ?>
             </div>
         </div>
 
-        <div class="form-row mt-15 mb-5 text-light">
-          <a style="color: #dee2e6;" href="forgot-password.html" data-loader="show">Forgot password?</a>
+
+        <div class="form-row txt-center text-light mt-15">
+          Don't you have an account yet? <a style="color:#007bff;" href="<?php echo Url::to(['site/register']); ?>" data-loader="show">Sign Up</a>
         </div>
         <?php ActiveForm::end(); ?>
       </div>
