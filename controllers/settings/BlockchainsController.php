@@ -70,15 +70,6 @@ class BlockchainsController extends Controller
         $model = new Blockchains();
 
         if ($model->load(Yii::$app->request->post()) && $model->save()) {
-            $nodes = Nodes::findOne(['id_user'=>Yii::$app->user->id]);
-
-            if (null === $nodes){
-                $nodes = new Nodes;
-                $nodes->id_user = Yii::$app->user->id;
-            }
-            $nodes->id_blockchain = $model->id;
-            $nodes->save();
-
             return $this->redirect(['view', 'id' => $model->id]);
         }
 

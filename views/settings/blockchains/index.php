@@ -9,7 +9,6 @@ use yii\grid\GridView;
 /* @var $dataProvider yii\data\ActiveDataProvider */
 
 $this->title = Yii::t('app', 'Blockchains');
-$this->params['breadcrumbs'][] = $this->title;
 ?>
 <div class="dash-balance">
 
@@ -21,9 +20,7 @@ $this->params['breadcrumbs'][] = $this->title;
                     <?= Yii::t('app','You must insert a Blockchain node'); ?>
                 </p>
             <?php endif ?>
-            <?= Html::a('<button type="button" class="btn btn-success float-right">
-                <i class="fas fa-plus"></i> '. Yii::t('app', 'Add Blockchain').'
-            </button>', ['create']) ?>
+
         </div>
         <div class="card-body" >
             <div class="table-responsive">
@@ -57,21 +54,10 @@ $this->params['breadcrumbs'][] = $this->title;
 
         </div>
         <div class="card-footer text-muted ">
-
+            <?= Html::a('<button type="button" class="btn btn-success float-right">
+                <i class="fas fa-plus"></i> '. Yii::t('app', 'Add Blockchain').'
+            </button>', ['create']) ?>
         </div>
     </div>
 
-</div>
-<div class="row">
-    <div class="col-md-12">
-        <div class="card card-primary px-3">
-            <div class="card-header border-transparent ">
-
-            </div>
-            <!-- /.card-header -->
-            <div class="card-body p-0">
-
-        </div>
-    </div>
-</div>
 </div>

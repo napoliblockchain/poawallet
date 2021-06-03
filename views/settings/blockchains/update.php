@@ -6,21 +6,28 @@ use yii\helpers\Html;
 /* @var $model app\models\Blockchains */
 
 $this->title = Yii::t('app', 'Update Blockchains: {name}', [
-    'name' => $model->id,
+    'name' => $model->denomination,
 ]);
-$this->params['breadcrumbs'][] = ['label' => Yii::t('app', 'Blockchains'), 'url' => ['index']];
-$this->params['breadcrumbs'][] = ['label' => $model->id, 'url' => ['view', 'id' => $model->id]];
-$this->params['breadcrumbs'][] = Yii::t('app', 'Update');
 ?>
-<div class="row">
-    <div class="col-md-12">
-        <div class="card">
-            <div class="card-body">
-                <?= $this->render('_form', [
-                    'model' => $model,
-                ]) ?>
+<div class="dash-balance">
+    <div class="ref-card c1 mb-3">
+		<div class="dash-content relative">
+			<h3 class="w-text"><?= Yii::t('app','Update Blockchain');?></h3>
+		</div>
+	</div>
+    <section class="trans-sec mt-0 purp" style="padding:15px 0px 0px 0px !important;">
 
+		<div class="ref-card ">
+			<div class="d-flex align-items-center">
+                <div class="d-flex flex-grow">
+                    <div class="col-lg-12">
+
+                    <?= $this->render('_form', [
+                        'model' => $model,
+                    ]) ?>
+                    </div>
+                </div>
             </div>
         </div>
-    </div>
+    </section>
 </div>

@@ -1,66 +1,54 @@
 <?php
 
 use yii\helpers\Html;
+use yii\helpers\Url;
 use yii\widgets\DetailView;
 
 /* @var $this yii\web\View */
 /* @var $model app\models\Blockchains */
 
 $this->title = $model->id;
-$this->params['breadcrumbs'][] = ['label' => Yii::t('app', 'Blockchains'), 'url' => ['index']];
-$this->params['breadcrumbs'][] = $this->title;
-\yii\web\YiiAsset::register($this);
 ?>
-<div class="row">
-    <div class="col-md-12">
-        <div class="card card-primary px-3">
-            <div class="card-header border-transparent ">
-                <h3 class="card-title "></h3>
-                <?= Html::a('<button type="button" class="btn btn-success float-right">
-                    <i class="fas fa-edit"></i> '. Yii::t('app', 'Update').'
-                </button>', ['update','id' => $model->id]) ?>
-            </div>
-            <!-- /.card-header -->
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                <?= DetailView::widget([
-                    'model' => $model,
-                    'options' => ['class' => 'table table-sm m-0 table-striped'],
-                    'attributes' => [
-                        // 'id',
-                        // 'denomination',
-                        [
-                            'attribute' => 'denomination',
-                            'type' => 'raw',
-                            'value' => $model->denomination,
-                            'contentOptions' => ['style' => 'width:75%;']
-                        ],
-                        // 'invoice_expiration',
-                        // 'smart_contract_address',
-                        // 'decimals',
-                        'url:url',
-                        'chain_id',
-                        'url_block_explorer:url',
-                        // 'smart_contract_abi',
-                        // [
-                        //     'attribute' => 'smart_contract_abi',
-                        //     'type' => 'raw',
-                        //     'value' => $model->smart_contract_abi,
-                        //     'contentOptions' => ['class' => 'text-break']
-                        // ],
-                        // [
-                        //     'attribute' => 'smart_contract_bytecode',
-                        //     'type' => 'raw',
-                        //     'value' => $model->smart_contract_bytecode,
-                        //     'contentOptions' => ['class' => 'text-break']
-                        // ],
-                        // // 'smart_contract_bytecode',
-                        // 'sealer_address',
-                        // // 'sealer_private_key',
-                    ],
-                ]) ?>
-            </div>
+<div class="dash-balance">
+	<div class="dash-content relative">
+		<h3 class="w-text">
+            <a class="text-light" href="<?= Url::to(['settings/blockchains/index']) ?>">
+                <?= Yii::t('app','Blockchain list') ?>
+            </a>
+        </h3>
+	</div>
+</div>
+<section class="mb-2">
+    <div class="row">
+        <div class="col-lg-12">
+            <div class="card ref-card c3">
+
+                <div class="card-body">
+                    <div class="table-responsive">
+                        <?= DetailView::widget([
+                            'model' => $model,
+                            'options' => ['class' => 'table table-sm m-0 table-striped'],
+                            'attributes' => [
+                                [
+                                    'attribute' => 'denomination',
+                                    'type' => 'raw',
+                                    'value' => $model->denomination,
+                                    'contentOptions' => ['style' => 'width:75%;']
+                                ],
+                                'url:url',
+                                'chain_id',
+                                'url_block_explorer:url',
+                            ],
+                        ]) ?>
+
+                    </div>
+                </div>
+                <div class="card-footer border-transparent ">
+                    <?= Html::a('<button type="button" class="btn btn-success float-right mr-2">
+                        <i class="fas fa-edit"></i> '. Yii::t('app', 'Update').'
+                    </button>', ['update','id' => $model->id]) ?>
+                </div>
             </div>
         </div>
     </div>
-</div>
+</section>
