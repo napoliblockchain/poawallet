@@ -176,7 +176,13 @@ check(preg_match('~id="sendPinModal"[^>]*>\s*<div class="modal-dialog modal-full
 check(str_contains($send, '/bundles/walletkeys/wallet-keys.js') && str_contains($send, '/src/ethjs/ethers-6.17.0.umd.min.js') && str_contains($send, '"prepareURL":"\/send\/prepare"')
     && str_contains($send, '"submitURL":"\/send\/submit"') && str_contains($send, '"unlockURL":"\/wallet\/unlock"') && !str_contains($send, 'generate-transaction')
     && !str_contains($send, 'lightwallet'), 'Send: signs in the browser (prepare, unlock, submit), old send endpoint not used');
-foreach (['sendform-to', 'sendform-amount', 'sendform-memo', 'sendform-from', 'sendform-balance', 'error-summary', 'amount-to-send-gas'] as $id) {
+// dialogo di conferma: saldo dopo l'invio dalle unità minime del token, nessun costo in Gwei
+$balanceUnits = (string) $app->Erc20->tokenBalance($tts['holder']);
+check(str_contains($send, 'Balance after the transfer:') && str_contains($send, 'class="balance-after-send"') && !str_contains($send, 'Gwei')
+    && !str_contains($send, 'Transaction fee:') && !str_contains($send, 'Asset:'), 'Send dialog: balance after the transfer, no fee in Gwei');
+check(str_contains($send, '"balanceUnits":"' . $balanceUnits . '"') && str_contains($send, 'amountUnits(amount) > BigInt(yiiOptions.balanceUnits)'),
+    'Send: balance compared in token units (' . $balanceUnits . ')');
+foreach (['sendform-to', 'sendform-amount', 'sendform-memo', 'sendform-from', 'error-summary'] as $id) {
     check(str_contains($send, 'id="' . $id . '"'), 'Send script hook kept: ' . $id);
 }
 $receive = $render('receive/index');

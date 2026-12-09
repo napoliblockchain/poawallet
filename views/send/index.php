@@ -65,10 +65,8 @@ include('qrcodescanner_js.php');
                     <dl class="row mb-0">
                         <dt class="col-6 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Amount to send:')) ?></dt>
                         <dd class="col-6 text-end fw-bold"><span class="amount-to-send"></span> <?= $symbol ?></dd>
-                        <dt class="col-6 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Asset:')) ?></dt>
-                        <dd class="col-6 text-end"><span class="js-initial-amount"><?= Html::encode(WebApp::si_formatter($balance)) ?></span><span class="js-final-amount" style="display:none;"></span> <?= $symbol ?></dd>
-                        <dt class="col-6 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Transaction fee:')) ?></dt>
-                        <dd class="col-6 text-end mb-0"><span id="amount-to-send-gas"></span> Gwei <?= Html::encode($node->blockchain->symbol) ?></dd>
+                        <dt class="col-6 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Balance after the transfer:')) ?></dt>
+                        <dd class="col-6 text-end mb-0"><span class="balance-after-send"></span> <?= $symbol ?></dd>
                     </dl>
                 </div>
                 <div class="transaction-details" style="display: none;"></div>
