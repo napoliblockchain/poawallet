@@ -270,6 +270,8 @@ foreach ([['to' => '0x1234', 'amount' => '1'], ['to' => $recipient, 'amount' => 
     check($httpCode(fn() => $api('prepare', $bad)) === 400, 'send/prepare rejects ' . json_encode(array_map(fn($v) => strlen($v) > 50 ? 'long' : $v, $bad)));
 }
 check($api('prepare', ['to' => $recipient, 'amount' => '999999999'])['success'] === false, 'send/prepare: amount above balance not prepared');
+check($api('prepare', ['to' => '0x' . strtoupper(substr($holder, 2)), 'amount' => '0.01']) === ['success' => false, 'error' => 'You cannot send tokens to your own wallet.']
+    && $api('prepare', ['to' => strtolower($holder), 'amount' => '0.01'])['success'] === false, 'send/prepare: own wallet as recipient refused (any letter case)');
 $db->createCommand()->delete('transactions', ['id_user' => $userId])->execute();
 $db->createCommand()->delete('mp_users', ['id' => $otherUserId])->execute();
 

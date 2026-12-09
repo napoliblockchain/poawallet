@@ -242,6 +242,10 @@ class SendController extends Controller
 			|| $units === null || $units === '0') {
 			throw new \yii\web\BadRequestHttpException(Yii::t('app', 'Invalid request.'));
 		}
+		// niente invii al proprio wallet: non spostano nulla e consumerebbero gas del faucet
+		if (strcasecmp($to, $from) === 0) {
+			return ['success' => false, 'error' => Yii::t('app', 'You cannot send tokens to your own wallet.')];
+		}
 		$ERC20 = new Erc20($userId);
 		if (gmp_cmp(gmp_init($units, 10), gmp_init((string) ($ERC20->tokenBalance($from) ?: '0'), 10)) > 0) {
 			return ['success' => false, 'error' => Yii::t('app', 'Amount is higher than Balance.')];
