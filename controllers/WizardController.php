@@ -11,12 +11,7 @@ use app\models\MPWallets;
 
 class WizardController extends Controller
 {
-	public function beforeAction($action)
-	{
-    	$this->enableCsrfValidation = false;
-
-    	return parent::beforeAction($action);
-	}
+	// CSRF stays on (default): the form carries the token; saving the address is a state change (SIP-045 step A)
 
 	/**
 	 * {@inheritdoc}
@@ -71,7 +66,7 @@ class WizardController extends Controller
 				$boltWallet->id_user = Yii::$app->user->id;
 				$boltWallet->blocknumber = $this->getLatestBlockNumber();
 			}
-			$boltWallet->wallet_address = Yii::$app->request->post('WizardWalletForm')['address'];
+			$boltWallet->wallet_address = $formModel->address;
 
 			if ($boltWallet->save()){
 				return $this->redirect(['/wallet/index']);

@@ -18,8 +18,11 @@ include('_js.php');
     <div class="card-body">
         <h2 class="card-title"><?= Html::encode($this->title) ?></h2>
         <p class="text-secondary"><?= Html::encode(Yii::t('app', 'Insert your seed to restore the wallet.')) ?></p>
-        <?= $form->field($formModel, 'seed')->textarea(['rows' => 4, 'class' => 'no-copypaste form-control text-lowercase wallet-seed',
-            'autocomplete' => 'off', 'autocapitalize' => 'none', 'spellcheck' => 'false']) ?>
+        <div class="mb-3">
+            <?= Html::label(Html::encode(Yii::t('app', 'Seed')), 'restore-seed', ['class' => 'form-label']) ?>
+            <?= Html::tag('textarea', '', ['id' => 'restore-seed', 'rows' => 4, 'class' => 'no-copypaste form-control text-lowercase wallet-seed',
+                'autocomplete' => 'off', 'autocapitalize' => 'none', 'spellcheck' => 'false']) ?>
+        </div>
         <div class="alert alert-danger" id="seed-error" role="alert" style="display:none;"></div>
         <?= Html::activeHiddenInput($formModel, 'address') ?>
         <div class="d-flex justify-content-between gap-2 mt-4">

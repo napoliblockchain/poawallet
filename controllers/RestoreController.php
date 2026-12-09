@@ -13,11 +13,7 @@ use yii\bootstrap5\ActiveForm;
 
 class RestoreController extends Controller
 {
-	public function beforeAction($action)
-	{
-    	$this->enableCsrfValidation = false;
-    	return parent::beforeAction($action);
-	}
+	// CSRF stays on (default): the form carries the token; saving the address is a state change (SIP-045 step A)
 
 	/**
 	 * {@inheritdoc}
@@ -83,13 +79,13 @@ class RestoreController extends Controller
 				$boltWallet->id_user = Yii::$app->user->id;
 				$boltWallet->blocknumber = $this->getLatestBlockNumber();
 			}
-			$boltWallet->wallet_address = Yii::$app->request->post('WizardWalletForm')['address'];
+			$boltWallet->wallet_address = $formModel->address;
 
 			if ($boltWallet->save()){
 				return $this->redirect(['/wallet/index']);
 			}
 			Yii::error('Restored wallet address not saved.', __METHOD__);
-			$formModel->addError('seed', Yii::t('app', 'Wallet not saved: please retry.'));
+			Yii::$app->session->setFlash('error', Yii::t('app', 'Wallet not saved: please retry.'));
     	}
 
  		return $this->render('index', [

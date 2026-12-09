@@ -13,7 +13,7 @@ php_test() {
         -v "$root/views:/var/www/views:ro" -v "$root/tests:/var/www/tests:ro" \
         --entrypoint php "$image" "/var/www/tests/security/$1.php" "${2:-prod}"
 }
-for test in logging-privacy error-handler wallet-secrets ownership access-control; do
+for test in logging-privacy error-handler wallet-secrets wallet-forms ownership access-control; do
     php_test "$test"
 done
 php_test logging-privacy dev
