@@ -23,6 +23,7 @@ docker run --rm --pull=never --network none --read-only --cap-drop ALL --securit
         set -eu
         node /app/tests/security/browser-privacy.cjs
         node /app/tests/security/seed-cipher.cjs
+        node /app/tests/security/sip045-library.cjs
         node /app/tests/offline-brand.cjs /app
         node --check /app/web/service-worker.js
         node --check /app/web/src/js/idb-utility.js
