@@ -9,7 +9,7 @@ $wallet = Yii::$app->controller->id === 'wallet';
 <header class="navbar wallet-topbar sticky-top d-print-none">
     <div class="container-xl gap-2 flex-nowrap">
         <?php if (!$wallet): ?>
-            <a class="btn btn-icon" href="javascript:history.back();" aria-label="<?= Html::encode(Yii::t('app', 'Back')) ?>"><i class="fa fa-arrow-left" aria-hidden="true"></i></a>
+            <a class="btn btn-icon" href="#" data-history-back aria-label="<?= Html::encode(Yii::t('app', 'Back')) ?>"><i class="fa fa-arrow-left" aria-hidden="true"></i></a>
         <?php endif ?>
         <a class="navbar-brand d-flex align-items-center me-auto" href="<?= Url::to(['/wallet/index']) ?>">
             <img src="/brand/icon.svg" alt="" class="wallet-brand-icon"><span class="wallet-wordmark" aria-label="<?= Html::encode(Yii::$app->name) ?>"><span class="wallet-wordmark-name">na<span>pay</span></span><small>Wallet</small></span>

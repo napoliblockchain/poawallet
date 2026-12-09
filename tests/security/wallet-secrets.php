@@ -166,4 +166,28 @@ check($legacy['success'] === true && $legacy['seed'] === 'seed words'
     && WebApp::decryptForUser($legacy['upgraded']['prv_pas'], 7)['value'] === 'wallet-password', 'legacy seed, PIN and password upgraded');
 expectHttp(400, fn() => call('reveal-seed', $wallet + ['pin' => '54321'], 'POST', false), 'reveal-seed requires CSRF token');
 
+// --- unlock (SIP-045 passo D): PIN -> password del wallet per firmare nel browser; stesso blocco del seed ---
+Yii::$app->cache->delete('wallet-secret-attempts:seed:7');
+$unlock = call('unlock', $wallet + ['pin' => '54321', 'cryptedseed' => WebApp::encryptForUser('seed words', 7)]);
+check($unlock['success'] === true && $unlock['password'] === 'wallet-password' && !array_key_exists('seed', $unlock), 'unlock: right PIN returns the wallet password, never a seed');
+check((int) Yii::$app->db->createCommand("SELECT COUNT(*) FROM logs WHERE description LIKE 'Wallet unlocked to sign%'")->queryScalar() === 1, 'unlock written to audit log');
+$legacyUnlock = call('unlock', ['crypted_pin' => WebApp::encrypt('54321'), 'prv_pas' => WebApp::encrypt('wallet-password'), 'pin' => '54321']);
+check($legacyUnlock['success'] === true && WebApp::decryptForUser($legacyUnlock['upgraded']['prv_pas'], 7)['value'] === 'wallet-password',
+    'unlock upgrades legacy PIN and password');
+check(call('unlock', $wallet + ['pin' => 'abcde'])['success'] === false, 'unlock: PIN must be 5 digits');
+check(call('unlock', ['crypted_pin' => $wallet['crypted_pin'], 'pin' => '54321'])['success'] === false, 'unlock: no wallet password, nothing returned');
+Yii::$app->cache->delete('wallet-secret-attempts:seed:7');
+call('unlock', $wallet + ['pin' => '00000']);
+call('unlock', $wallet + ['pin' => '00001']);
+check(call('unlock', $wallet + ['pin' => '00002'])['locked'] === true, 'unlock: third wrong PIN locks');
+$lockedUnlock = call('unlock', $wallet + ['pin' => '54321']);
+check(Yii::$app->response->statusCode === 429 && !isset($lockedUnlock['password']), 'unlock locked: no password even with the right PIN');
+check(call('reveal-seed', $wallet + ['pin' => '54321'])['success'] === false, 'unlock lock also blocks the seed page');
+Yii::$app->cache->delete('wallet-secret-attempts:seed:7');
+asUser(8);
+check(call('unlock', $wallet + ['pin' => '54321'])['success'] === false, 'unlock: stolen ciphertexts useless for another user');
+asUser(7);
+expectHttp(400, fn() => call('unlock', $wallet + ['pin' => '54321'], 'POST', false), 'unlock requires CSRF token');
+expectHttp(405, fn() => call('unlock', [], 'GET'), 'unlock requires POST');
+
 echo 'PASS ' . $checks . " wallet secrets checks\n";

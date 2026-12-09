@@ -294,3 +294,9 @@ if($('.swiper-container').length || $('.swiper-recievers').length){
 	    }
 	});
 }
+
+// pulsante indietro dell'intestazione (niente URL javascript:, bloccati dalla Content-Security-Policy)
+$(document).on('click', '[data-history-back]', function (e) {
+    e.preventDefault();
+    history.back();
+});
