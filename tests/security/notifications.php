@@ -129,6 +129,11 @@ check(!method_exists(app\controllers\MessagesController::class, 'actionView'), '
 $messagesView = file_get_contents($root . '/views/messages/index.php');
 check(strpos($messagesView, 'registerJs') === false && strpos($messagesView, 'confirm(') === false
     && strpos($messagesView, 'id="messagesDeleteModal"') !== false, 'Messages page: no inline script or browser dialog, delete modal');
+check(strpos($messagesView, "'class' => 'wallet-tx-check'") !== false && strpos($messagesView, 'w-1') === false,
+    'Messages page: selection checkbox column wide enough to be clicked');
+$send = file_get_contents($root . '/controllers/SendController.php');
+check(strpos($send, 'You sent a new transaction.') === false && substr_count($send, 'NotificationService::notify(') === 2,
+    'Send: no notification at submission, only sender and receiver on completion');
 $worker = file_get_contents($root . '/web/js/notifications-MainWorker.js');
 check(strpos($worker, '[data-notify-id]') !== false && strpos($worker, '[data-notify-read-all]') !== false, 'Panel actions bound by data attributes');
 function invokePushAction($body, $method = 'POST', $csrf = true) {

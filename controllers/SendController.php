@@ -220,17 +220,8 @@ class SendController extends Controller
 			throw new HttpException(404,print_r($tokens->errors));
 		}
 
-		// notifica per chi ha inviato (from_address)
-		$notification = [
-			'type' => 'token',
-			'id_user' => $id_user,
-			'status' => 'new',
-			'description' => Yii::t('app','You sent a new transaction.'),
-			'url' => Url::to(["/transactions/view",'id'=>WebApp::encrypt($tokens->id)]),
-			'timestamp' => time(),
-			'price' => $tokens->token_price,
-		];
-		NotificationService::notify($notification);
+		// nessuna notifica all'invio: mittente e destinatario la ricevono solo a transazione completata
+		// (actionValidateTransaction o indicizzatore wallet-realtime)
 
 		//adesso posso uscire CON IL JSON DA REGISTRARE NEL SW.
 		$data = [
