@@ -2,7 +2,6 @@
 
 use yii\grid\GridView;
 use yii\helpers\Html;
-use yii\widgets\Pjax;
 
 /* @var $this yii\web\View */
 /* @var $dataProvider yii\data\ActiveDataProvider */
@@ -14,7 +13,6 @@ $this->title = Yii::t('app', 'Transactions');
     <div class="card-header">
         <h2 class="card-title"><?= Html::encode(Yii::t('app', 'Transaction list')) ?></h2>
     </div>
-    <?php Pjax::begin(); ?>
     <?= GridView::widget([
         'dataProvider' => $dataProvider,
         'showHeader' => false,
@@ -27,5 +25,4 @@ $this->title = Yii::t('app', 'Transactions');
             'value' => static fn($data) => app\components\WebApp::showTransactionRow($data, $fromAddress),
         ]],
     ]) ?>
-    <?php Pjax::end(); ?>
 </div>

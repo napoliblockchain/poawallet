@@ -3,8 +3,8 @@ importScripts('src/js/idb.js');
 importScripts('src/js/idb-utility.js?v=027');
 
 // cambiare la versione a ogni modifica di file statici senza ?v= (es. web worker): svuota le cache vecchie
-var CACHE_STATIC_NAME = 'poawallet-static-027';
-var CACHE_DYNAMIC_NAME = 'poawallet-dynamic-027';
+var CACHE_STATIC_NAME = 'poawallet-static-028';
+var CACHE_DYNAMIC_NAME = 'poawallet-dynamic-028';
 
 var OFFLINE_URL = 'offline.html';
 

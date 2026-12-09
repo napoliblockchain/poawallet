@@ -4,13 +4,13 @@
 /* @var $content string */
 
 use app\assets\AppAsset;
-use app\assets\LightWalletAsset;
+use app\assets\WalletKeysAsset;
 use app\assets\ServiceWorkerAsset;
 use app\components\Logo;
 use yii\helpers\Html;
 
 AppAsset::register($this);
-LightWalletAsset::register($this);
+WalletKeysAsset::register($this);
 ServiceWorkerAsset::register($this);
 ?>
 <?php $this->beginPage() ?>

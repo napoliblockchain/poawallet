@@ -1,6 +1,7 @@
 <?php
 
 use app\assets\QRCodeReaderAsset;
+use app\assets\WalletKeysAsset;
 use app\components\WebApp;
 use app\widgets\WalletForm;
 use yii\helpers\Html;
@@ -14,6 +15,8 @@ use yii\helpers\Url;
 /* @var $node object rete e token da ChainConfig (SIP-032) */
 
 QRCodeReaderAsset::register($this);
+// SIP-045: la transazione si firma qui, nel browser, dopo il PIN
+WalletKeysAsset::register($this);
 $this->title = Yii::t('app', 'Send');
 $symbol = Html::encode($node->smartContract->symbol);
 $sendForm->from = $fromAddress;
@@ -73,6 +76,31 @@ include('qrcodescanner_js.php');
             <div class="modal-footer">
                 <a href="#" class="pay-submit hide-content w-100"><button type="button" class="btn btn-primary w-100 js-confirm-submit disabled"><?= Html::encode(Yii::t('app', 'Confirm')) ?></button></a>
                 <div class="pay-close w-100" style="display: none;"><?= Html::a(Html::encode(Yii::t('app', 'Close')), ['/wallet/index'], ['class' => 'btn btn-success w-100']) ?></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- PIN per firmare l'invio nel browser (SIP-045, send_js.php): tastierino a schermo intero a ogni invio -->
+<div class="modal fade wallet-pin-modal" id="sendPinModal" tabindex="-1" aria-labelledby="sendPinModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-fullscreen">
+        <div class="modal-content">
+            <div class="modal-body">
+                <div class="wallet-pin-head">
+                    <i class="fas fa-signature" aria-hidden="true"></i>
+                    <h2 class="modal-title" id="sendPinModalLabel"><?= Html::encode(Yii::t('app', 'Sign the transfer')) ?></h2>
+                    <p class="text-secondary mb-0 send-pin-ask"><?= Html::encode(Yii::t('app', 'Enter your PIN: after 3 wrong attempts the wallet is locked for 24 hours.')) ?></p>
+                </div>
+                <div class="send-pin-ask pin-send-numpad w-100 d-flex justify-content-center"></div>
+                <div class="send-pin-missing text-center" hidden>
+                    <p class="lead"><?= Html::encode(Yii::t('app', 'To send tokens you need a secure PIN. Set it in your profile, then come back here.')) ?></p>
+                    <?= Html::a(Html::encode(Yii::t('app', 'Set the PIN')), ['/users/view', 'id' => WebApp::encrypt(Yii::$app->user->id)], ['class' => 'btn btn-primary btn-lg']) ?>
+                </div>
+                <p class="text-danger fw-bold text-center mb-0" id="sendPinError" role="alert"></p>
+                <div class="wallet-pin-actions">
+                    <button type="button" class="btn btn-outline-secondary btn-lg" data-bs-dismiss="modal" id="sendPinBack"><i class="fa fa-arrow-left me-2" aria-hidden="true"></i><?= Html::encode(Yii::t('app', 'Back')) ?></button>
+                    <button type="button" class="btn btn-primary btn-lg send-pin-ask" id="sendPinConfirm" disabled><i class="fas fa-signature me-2" aria-hidden="true"></i><?= Html::encode(Yii::t('app', 'Sign and send')) ?></button>
+                </div>
             </div>
         </div>
     </div>
