@@ -73,6 +73,9 @@
 .search-form { display: none; position: fixed; inset: 0; z-index: 1050; background: rgba(24, 36, 51, .45); }
 .search-form .wallet-notifications { max-width: 32rem; margin: 4.5rem auto 0; max-height: calc(100vh - 6rem); overflow-y: auto; }
 .search-form .notification-list > li { padding: .75rem 1rem; border-bottom: 1px solid var(--tblr-border-color, #e6e7e9); }
+.search-form .notification-list > li.notify-row { padding: 0; }
+.search-form .notification-list > li:last-child { border-bottom: 0; }
+.wallet-notify-unread { background: rgba(154, 114, 0, .06); }
 
 /* Avviso fisso: nuova versione dell'app */
 #snackbar {
