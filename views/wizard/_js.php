@@ -140,8 +140,8 @@ $(function () {
     		url: yiiOptions.cryptURL,
     		type: "POST",
     		data: {
-    			'pass': password,
-    			'seed': seed
+				// SIP-045 step B: only the random wallet password goes to the server, never the seed
+				'pass': password
     		},
     		dataType: "json",
             // beforeSend: function() {
@@ -149,7 +149,8 @@ $(function () {
             // },
     		success:function(data){
     			var pwd_crypted  = data.cryptedpass;
-    			var seed_crypted  = data.cryptedseed;
+				// seed encrypted here with the wallet password, same format as the private key
+				var seed_local  = CryptoJS.AES.encrypt(seed, password, {format: CryptoJSAesJson}).toString();
     			var iduser_crypted  = data.cryptediduser;
     			lw.keystore.createVault({
                     password: password,
@@ -184,7 +185,7 @@ $(function () {
                                     .then(function() {
                                         var seedPost = {
                                             id : new Date().toISOString(), // id of indexedDB
-                                            cryptedseed : seed_crypted,
+                                            seed_local : seed_local,
                                         }
                                         clearAllData('mseed')
                                         .then(function() {

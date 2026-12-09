@@ -122,14 +122,13 @@ class WalletController extends Controller
 	}
 
 	/**
-	 * cifra password, seed e PIN legandoli all'utente loggato (vedi WebApp::encryptForUser)
+	 * cifra password e PIN legandoli all'utente loggato (vedi WebApp::encryptForUser); il seed resta nel browser (SIP-045)
 	 */
 	public function actionCrypt()
 	{
 		$userId = (int) Yii::$app->user->id;
 		$data = [
 			'cryptedpass' => isset($_POST['pass']) ? WebApp::encryptForUser($_POST['pass'], $userId) : '',
-			'cryptedseed' => isset($_POST['seed']) ? WebApp::encryptForUser($_POST['seed'], $userId) : '',
 			'cryptediduser' => WebApp::encrypt($userId),
 		];
 
@@ -162,7 +161,8 @@ class WalletController extends Controller
 	}
 
 	/**
-	 * Mostra il seed solo con il PIN del wallet, verificato qui come per lo sblocco (mai decifrato nel browser).
+	 * Sblocca il seed solo con il PIN del wallet, verificato qui come per lo sblocco: restituisce la password del wallet,
+	 * il browser decifra il seed salvato sul dispositivo (SIP-045).
 	 * Senza PIN impostato il seed non si legge. Contatore proprio e severo: 3 errori bloccano per 24 ore.
 	 */
 	public function actionRevealSeed()
@@ -180,21 +180,27 @@ class WalletController extends Controller
 			if ($locked) Logs::write('Master seed locked after wrong PINs: ' . Yii::$app->user->identity->username);
 			return $this->json(['success' => false, 'locked' => $locked]);
 		}
-		$seed = WebApp::decryptForUser(Yii::$app->request->post('cryptedseed'), $userId);
-		if ($seed === null) {
+		// SIP-045 step B: the seed is encrypted in the browser with the wallet password; after the PIN the server only
+		// unwraps that password. A seed still saved in the old server format is returned one last time for conversion.
+		$password = WebApp::decryptForUser(Yii::$app->request->post('prv_pas'), $userId);
+		$legacy = Yii::$app->request->post('cryptedseed');
+		$seed = $legacy === null ? null : WebApp::decryptForUser($legacy, $userId);
+		if ($password === null || ($legacy !== null && $seed === null)) {
 			return $this->json(['success' => false, 'locked' => false]);
 		}
 		Yii::$app->cache->delete(self::attemptsKey('seed'));
 		Logs::write('Master seed revealed: ' . Yii::$app->user->identity->username);
 
-		return $this->json([
+		$data = [
 			'success' => true,
-			'seed' => $seed['value'],
+			'password' => $password['value'],
 			'upgraded' => [
-				'cryptedseed' => $seed['legacy'] ? WebApp::encryptForUser($seed['value'], $userId) : null,
 				'crypted_pin' => $storedPin['legacy'] ? WebApp::encryptForUser($pin, $userId) : null,
+				'prv_pas' => $password['legacy'] ? WebApp::encryptForUser($password['value'], $userId) : null,
 			],
-		]);
+		];
+		if ($seed !== null) $data['seed'] = $seed['value'];
+		return $this->json($data);
 	}
 
 	/** tentativi e durata del blocco (secondi) per tipo di segreto: il seed dà il controllo totale dei fondi */
