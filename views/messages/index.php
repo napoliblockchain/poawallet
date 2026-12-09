@@ -1,53 +1,25 @@
 <?php
 
-use yii\helpers\Html;
+use app\assets\MessagesAsset;
 use yii\grid\GridView;
+use yii\helpers\Html;
+use yii\helpers\Url;
 
 /* @var $this yii\web\View */
-/* @var $searchModel app\models\BoltTokensSearch */
 /* @var $dataProvider yii\data\ActiveDataProvider */
 
 $this->title = Yii::t('app', 'Messages');
-$deleteUrl = yii\helpers\Url::to(['/messages/delete']);
-$deleteMessage = Yii::t('app','Are you sure you want to delete selected items?');
-
-$deleting = <<<JS
-
-    $(function(){
-        // intercetta il pulsante Remove PIN e mostra la schermata di inserimento pin
-        if ($('.btn-delete').length){
-            var deleteNotificationButton = document.querySelector('.btn-delete');
-            deleteNotificationButton.addEventListener('click', function(){
-                if (confirm('{$deleteMessage}')) {
-                    var keys = $('#notifications-form').yiiGridView('getSelectedRows');
-                    console.log('[delete] valori selezionati:',keys);
-                    $.ajax({
-                        url: '{$deleteUrl}',
-                        data: {
-                            keys: JSON.stringify(keys),
-                        },
-                        type: "POST",
-                        success: function(result) {
-                            // reload page from redirect
-                        }
-                    });
-                }
-            });
-        }
-    });
-JS;
-
-$this->registerJs(
-    $deleting,
-    yii\web\View::POS_READY, //POS_END
-    'deleting'
-);
+MessagesAsset::register($this);
 ?>
 <div class="card">
     <div class="card-header">
         <h2 class="card-title"><?= Html::encode(Yii::t('app', 'Notifications list')) ?></h2>
         <?php if ($dataProvider->totalCount > 0): ?>
-            <div class="card-actions"><?= Html::button('<i class="far fa-trash-alt me-1" aria-hidden="true"></i>' . Html::encode(Yii::t('app', 'Delete')), ['class' => 'btn btn-sm btn-outline-danger btn-delete']) ?></div>
+            <div class="card-actions"><?= Html::button('<i class="far fa-trash-alt me-1" aria-hidden="true"></i>' . Html::encode(Yii::t('app', 'Delete')), [
+                'class' => 'btn btn-sm btn-outline-danger',
+                'data-messages-delete' => Url::to(['/messages/delete']),
+                'disabled' => true,
+            ]) ?></div>
         <?php endif ?>
     </div>
     <?= GridView::widget([
@@ -59,8 +31,29 @@ $this->registerJs(
         'emptyTextOptions' => ['class' => 'text-secondary text-center py-4'],
         'tableOptions' => ['class' => 'table-96 table wallet-tx-table table-vcenter mb-0'],
         'columns' => [
-            ['class' => 'yii\grid\CheckboxColumn', 'name' => 'id', 'contentOptions' => ['class' => 'ps-3 w-1'], 'checkboxOptions' => ['class' => 'form-check-input']],
+            ['class' => 'yii\grid\CheckboxColumn', 'name' => 'id', 'contentOptions' => ['class' => 'wallet-tx-check'], 'checkboxOptions' => ['class' => 'form-check-input']],
             ['format' => 'raw', 'value' => static fn($data) => app\components\WebApp::showMessagesRow($data)],
         ],
     ]) ?>
 </div>
+
+<?php if ($dataProvider->totalCount > 0): ?>
+<div class="modal fade" id="messagesDeleteModal" tabindex="-1" aria-labelledby="messagesDeleteModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-sm modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3 class="modal-title" id="messagesDeleteModalLabel"><?= Html::encode(Yii::t('app', 'Delete')) ?></h3>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= Html::encode(Yii::t('app', 'Close')) ?>"></button>
+            </div>
+            <div class="modal-body">
+                <p class="mb-0"><?= Html::encode(Yii::t('app', 'Are you sure you want to delete selected items?')) ?></p>
+                <p class="text-danger small mt-2 mb-0 d-none" data-messages-delete-error><?= Html::encode(Yii::t('app', 'Notifications not deleted. Please try again.')) ?></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-link link-secondary me-auto" data-bs-dismiss="modal"><?= Html::encode(Yii::t('app', 'Cancel')) ?></button>
+                <button type="button" class="btn btn-danger" data-messages-delete-confirm><?= Html::encode(Yii::t('app', 'Delete')) ?></button>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif ?>

@@ -2,13 +2,16 @@
 
 namespace app\components;
 
+use app\models\MPWallets;
 use app\models\Notifications;
 use app\models\NotificationsReaders;
 use app\models\PushSubscriptions;
+use app\models\Transactions;
 use Minishlink\WebPush\Subscription;
 use Minishlink\WebPush\WebPush;
 use Yii;
 use yii\helpers\Json;
+use yii\helpers\Url;
 
 /**
  * Notifiche utente su tre canali:
@@ -62,6 +65,38 @@ class NotificationService
         self::publishRealtime($userId, $notification);
 
         return $sent > 0 ? $payload : [];
+    }
+
+    /**
+     * Notifiche di un trasferimento completato: una al mittente e una al destinatario, se hanno un wallet qui.
+     * Va chiamata solo da chi ha portato davvero la transazione a "complete" (aggiornamento atomico riuscito),
+     * così ogni trasferimento ha una sola coppia di notifiche; l'indicizzatore wallet-realtime usa gli stessi testi.
+     * Testi salvati in inglese (lingua sorgente), tradotti alla lettura.
+     *
+     * @return array payload push del mittente (vuoto se non inviato)
+     */
+    public static function transferCompleted(Transactions $transaction, string $symbol): array
+    {
+        $params = ['amount' => $transaction->token_price, 'symbol' => $symbol];
+        $base = [
+            'type' => 'token',
+            'status' => 'complete',
+            'url' => Url::to(['/transactions/view', 'id' => WebApp::encrypt($transaction->id)]),
+            'timestamp' => time(),
+            'price' => $transaction->token_price,
+        ];
+        $payload = [];
+        $sender = MPWallets::find()->userIdFromAddress($transaction->from_address);
+        if ($sender !== null) {
+            $payload = self::notify($base + ['id_user' => $sender,
+                'description' => Yii::t('app', 'A transaction you sent of {amount} {symbol} has been completed.', $params, 'en-US')]);
+        }
+        $receiver = MPWallets::find()->userIdFromAddress($transaction->to_address);
+        if ($receiver !== null) {
+            self::notify($base + ['id_user' => $receiver,
+                'description' => Yii::t('app', 'You received a new transaction of {amount} {symbol}.', $params, 'en-US')]);
+        }
+        return $payload;
     }
 
     /**

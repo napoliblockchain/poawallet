@@ -39,10 +39,8 @@ $(function () {
 
             if ((response.countedUnread || 0) > 0) {
                 $("#quantity_circle").fadeIn(300).show();
-                $(".notify-readAll").show();
             } else {
-                $("#quantity_circle").fadeIn(300).hide();
-                $(".notify-readAll").hide();
+                $("#quantity_circle").hide();
             }
         },
         openAllEnvelopes: async function () {
@@ -52,38 +50,35 @@ $(function () {
                     type: "POST",
                     dataType: "json",
                     beforeSend: function () {
-                        $(".markall").html(yiiGlobalOptions.spinner);
+                        $("[data-notify-read-all]").prop("disabled", true).html(yiiGlobalOptions.spinner);
                     },
                 });
                 if (response && response.success) {
                     $("#quantity_circle").hide();
                     notify.refresh();
+                    $(".wallet-notify-unread").removeClass("wallet-notify-unread")
+                        .find(".fw-bold").removeClass("fw-bold").end().find(".badge-empty").remove();
                 }
             } catch (e) {
                 console.log("[notify] update-all-news error", e);
             }
         },
-        openEnvelope: async function (idNotification, evt) {
-            var localEvent = evt || window.event;
-            if (localEvent) {
-                localEvent.preventDefault();
-                localEvent.stopPropagation();
-            }
-
-            var submitUrl = $("#news_" + idNotification).attr("href");
+        // segna letta la notifica e poi apre il suo link (anche se la chiamata fallisce: il link resta valido)
+        openEnvelope: async function (idNotification, url) {
             try {
-                var response = await $.ajax({
+                await $.ajax({
                     url: "/backend/update-single-news",
                     type: "POST",
                     data: { id_notification: idNotification },
                     dataType: "json",
                 });
-
-                if (response && response.success && submitUrl) {
-                    location.href = submitUrl;
-                }
             } catch (e) {
                 console.log("[notify] update-single-news error", e);
+            }
+            if (url && url !== "#") {
+                location.href = url;
+            } else {
+                notify.refresh();
             }
         },
     };
@@ -93,5 +88,14 @@ $(function () {
             .done(notify.handleResponse)
             .fail(function () { return null; });
     };
+    // pannello ed elenco messaggi: righe e "segna tutti" senza gestori inline
+    $(document).on("click", "[data-notify-id]", function (e) {
+        e.preventDefault();
+        notify.openEnvelope(parseInt(this.getAttribute("data-notify-id"), 10), this.getAttribute("href"));
+    });
+    $(document).on("click", "[data-notify-read-all]", function (e) {
+        e.preventDefault();
+        notify.openAllEnvelopes();
+    });
     notify.refresh();
 });
