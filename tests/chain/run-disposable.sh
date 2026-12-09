@@ -1,5 +1,5 @@
 #!/bin/sh
-# Esegue tests/chain/erc20-integration.php, tests/ui/layout.php, l'indicizzatore wallet-realtime e il suo push SSE (SIP-029)
+# Esegue tests/chain/erc20-integration.php, tests/chain/sip045-browser-sign.mjs, tests/ui/layout.php, l'indicizzatore wallet-realtime e il suo push SSE (SIP-029)
 # su MySQL e chain Besu usa-e-getta (rete interna, nessuna porta host).
 # Immagine wallet costruita da questo checkout (target dev); mai la sandbox o la chain condivise.
 # Richiede le immagini locali napay/chain-tools:dev e hyperledger/besu:26.9.0.
@@ -142,6 +142,8 @@ token=$(compose run --rm --no-deps -T --entrypoint cat chain-deploy /data/tts.js
 case "$token" in 0x*) echo "TTS_TOKEN_ADDRESS=$token" >> "$work/wallet.env"; echo "TTS_TOKEN_ADDRESS=$token" >> "$work/realtime.env" ;; *) echo 'FAIL: token address not readable'; exit 1 ;; esac
 compose run --rm --no-deps wallet php yii migrate --interactive=0 >/dev/null
 compose run --rm --no-deps wallet php tests/chain/erc20-integration.php
+# SIP-045 passo C: firma con la libreria del browser accettata dalla chain
+compose run --rm --no-deps -T -v "$root:/app:ro" chain-deploy node --input-type=module - < "$root/tests/chain/sip045-browser-sign.mjs"
 compose run --rm --no-deps wallet php tests/ui/layout.php
 # SIP-029: indicizzatore Go con utente DB a permessi minimi, due giri sugli stessi blocchi (nessun doppione)
 compose run --rm --no-deps -T chain-deploy node --input-type=module - < "$root/tests/chain/realtime-transfers.mjs" > "$work/transfers.json"

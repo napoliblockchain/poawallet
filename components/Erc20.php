@@ -176,14 +176,14 @@ class Erc20 extends Component
 
 
     // get the transactions number of address
-    public function getNonce($address)
+    public function getNonce($address, string $block = 'latest')
     {
         $settings = Settings::poa($this->user_id);
         // $web3 = new Web3($settings->blockchain->url);
         $web3 = new Web3(new HttpProvider($settings->blockchain->url));
 
     	$response = null;
-		$web3->eth->getTransactionCount($address, function ($err, $nonce) use (&$response) {
+		$web3->eth->getTransactionCount($address, $block, function ($err, $nonce) use (&$response) {
 			if($err !== null) {
 				throw new HttpException(501,$err->getMessage());
 			}
@@ -540,14 +540,113 @@ class Erc20 extends Component
 
     }
 
+    /** metà dell'ordine di secp256k1: firme con s più alto non sono accettate dalla rete (EIP-2) */
+    private const SECP256K1_HALF_N = '7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0';
+
     /**
-     * firma una transazione legacy EIP-155 (kornrunner/ethereum-offline-raw-tx)
-     * Valori interi: int, stringa decimale o esadecimale con 0x; gasPrice in wei.
+     * Importo decimale in unità del token (al massimo $decimals cifre decimali), come intero in stringa decimale.
+     * @return string|null null se l'importo non è un numero valido
+     */
+    public static function amountUnits($amount, int $decimals): ?string
+    {
+        if (!is_string($amount) || $decimals < 0 || $decimals > 36) return null;
+        $pattern = $decimals === 0 ? '/^(\d{1,30})$/D' : '/^(\d{1,30})(?:\.(\d{1,' . $decimals . '}))?$/D';
+        if (preg_match($pattern, trim($amount), $match) !== 1) return null;
+        $units = ltrim($match[1] . str_pad($match[2] ?? '', $decimals, '0'), '0');
+        return $units === '' ? '0' : $units;
+    }
+
+    /**
+     * Dati di transfer(to, units) del token con l'eventuale riferimento napay in coda: SIP-045, preparati dal server e
+     * controllati dal browser prima della firma.
+     */
+    public static function transferData(string $to, string $units, ?string $reference): string
+    {
+        if (preg_match('/^0x[0-9a-fA-F]{40}$/D', $to) !== 1 || preg_match('/^[0-9]{1,78}$/D', $units) !== 1) {
+            throw new \InvalidArgumentException('invalid_transfer');
+        }
+        return '0xa9059cbb' . str_pad(strtolower(substr($to, 2)), 64, '0', STR_PAD_LEFT)
+            . str_pad(gmp_strval(gmp_init($units, 10), 16), 64, '0', STR_PAD_LEFT) . self::paymentReference($reference);
+    }
+
+    /** hash EIP-155 da firmare per una transazione legacy (campi come in signTransaction), esadecimale senza 0x */
+    public static function signingHash(array $tx, int $chainId): string
+    {
+        return self::legacyTransaction($tx)->hash($chainId);
+    }
+
+    /**
+     * Transazione firmata nel browser: i campi sono quelli preparati qui, dal browser arriva solo la firma (r, s e
+     * v = 27 o 28). Nessun RLP ricevuto da fuori: la transazione si ricompone sul server.
      * @return string transazione firmata in esadecimale senza 0x
      */
-    private static function signTransaction(array $tx, string $privateKey, int $chainId): string
+    public static function serializeSigned(array $tx, int $chainId, int $v, string $r, string $s): string
     {
-        $transaction = new Transaction(
+        if ($chainId <= 0 || !in_array($v, [27, 28], true) || !self::validSignaturePart($r) || !self::validSignaturePart($s, true)) {
+            throw new \InvalidArgumentException('invalid_signature');
+        }
+        $input = self::legacyTransaction($tx)->getInput();
+        $input['v'] = dechex($v - 27 + 35 + $chainId * 2);
+        $input['r'] = ltrim(strtolower(substr($r, 2)), '0');
+        $input['s'] = ltrim(strtolower(substr($s, 2)), '0');
+        $items = [];
+        foreach ($input as $value) {
+            $items[] = $value === '' ? '' : '0x' . (strlen($value) % 2 === 0 ? $value : '0' . $value);
+        }
+        return (new \kornrunner\RLP\RLP())->encode($items);
+    }
+
+    /** r o s di una firma: 32 byte esadecimali con 0x, diversi da zero; s anche nella metà bassa (EIP-2) */
+    public static function validSignaturePart($value, bool $isS = false): bool
+    {
+        if (!is_string($value) || preg_match('/^0x[0-9a-fA-F]{64}$/D', $value) !== 1) return false;
+        $number = gmp_init(substr($value, 2), 16);
+        return gmp_sign($number) > 0 && (!$isS || gmp_cmp($number, gmp_init(self::SECP256K1_HALF_N, 16)) <= 0);
+    }
+
+    /**
+     * Mittente di una firma, dal precompilato ecrecover della chain (eth_call all'indirizzo 0x01).
+     * @return string|null indirizzo in minuscolo con 0x, null se la firma non è valida
+     */
+    public function recoverSigner(string $hash, int $v, string $r, string $s): ?string
+    {
+        if (preg_match('/^[0-9a-fA-F]{64}$/D', $hash) !== 1 || !in_array($v, [27, 28], true)
+            || !self::validSignaturePart($r) || !self::validSignaturePart($s, true)) {
+            return null;
+        }
+        $settings = Settings::poa($this->user_id);
+        $web3 = new Web3(new HttpProvider($settings->blockchain->url));
+        $input = '0x' . strtolower($hash) . str_pad(dechex($v), 64, '0', STR_PAD_LEFT) . strtolower(substr($r, 2) . substr($s, 2));
+        $signer = null;
+        $web3->eth->call(['to' => '0x0000000000000000000000000000000000000001', 'data' => $input], 'latest', function ($err, $result) use (&$signer) {
+            if ($err === null && is_string($result) && preg_match('/^0x0{24}([0-9a-fA-F]{40})$/D', $result, $match) === 1
+                && $match[1] !== str_repeat('0', 40)) {
+                $signer = '0x' . strtolower($match[1]);
+            }
+        });
+        return $signer;
+    }
+
+    /**
+     * Invia una transazione già firmata.
+     * @return array success (1/0), message, tx (hash)
+     */
+    public function sendRaw(string $signed): array
+    {
+        $settings = Settings::poa($this->user_id);
+        $web3 = new Web3(new HttpProvider($settings->blockchain->url));
+        $response = ['success' => 0, 'message' => 'no_response', 'tx' => null];
+        $web3->eth->sendRawTransaction('0x' . preg_replace('/^0x/i', '', $signed), function ($err, $tx) use (&$response) {
+            $response = $err !== null
+                ? ['success' => 0, 'message' => $err->getMessage(), 'tx' => null]
+                : ['success' => 1, 'message' => '', 'tx' => $tx];
+        });
+        return $response;
+    }
+
+    private static function legacyTransaction(array $tx): Transaction
+    {
+        return new Transaction(
             self::minimalHex($tx['nonce']),
             self::minimalHex($tx['gasPrice']),
             self::minimalHex($tx['gas']),
@@ -555,8 +654,16 @@ class Erc20 extends Component
             self::minimalHex($tx['value']),
             preg_replace('/^0x/i', '', (string) $tx['data'])
         );
+    }
 
-        return $transaction->getRaw(preg_replace('/^0x/i', '', trim($privateKey)), $chainId);
+    /**
+     * firma una transazione legacy EIP-155 (kornrunner/ethereum-offline-raw-tx)
+     * Valori interi: int, stringa decimale o esadecimale con 0x; gasPrice in wei.
+     * @return string transazione firmata in esadecimale senza 0x
+     */
+    private static function signTransaction(array $tx, string $privateKey, int $chainId): string
+    {
+        return self::legacyTransaction($tx)->getRaw(preg_replace('/^0x/i', '', trim($privateKey)), $chainId);
     }
 
     /**

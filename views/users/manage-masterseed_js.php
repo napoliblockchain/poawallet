@@ -1,7 +1,7 @@
 <?php
 
 /* Master seed: PIN sul tastierino a schermo intero, verifica sul server (wallet/reveal-seed) che restituisce la password
-   del wallet; le 12 parole si decifrano qui, nel browser (SIP-045). */
+   del wallet; le parole si decifrano qui, nel browser, dal keystore o dalla copia dei wallet creati prima (SIP-045). */
 
 $manageSeed = <<<JS
 
@@ -40,15 +40,16 @@ $(function () {
         confirmButton.disabled = true;
         $('#masterSeedError').text('');
         Promise.all([readAllData('mseed'), readAllData('pin'), readAllData('wallet')]).then(function (stores) {
-            var mseed = stores[0][0], storedPin = stores[1][0], wallet = stores[2][0];
-            if (typeof mseed === 'undefined' || typeof storedPin === 'undefined' || typeof wallet === 'undefined'
-                || (!mseed.seed_local && !mseed.cryptedseed)) {
+            var mseed = stores[0][0] || {}, storedPin = stores[1][0], wallet = stores[2][0];
+            // seed nel keystore (wallet BIP44) oppure, per i wallet creati prima, copia a parte (mseed)
+            if (typeof storedPin === 'undefined' || typeof wallet === 'undefined'
+                || (!wallet.keystore && !mseed.seed_local && !mseed.cryptedseed)) {
                 $('#masterSeedError').text(yiiOptions.messages.seedNotFound);
                 return;
             }
             var request = {'crypted_pin': storedPin.pin, 'pin': pin, 'prv_pas': wallet.prv_pas};
             // seed saved in the old server format: sent one last time, then converted below
-            if (!mseed.seed_local) request.cryptedseed = mseed.cryptedseed;
+            if (!mseed.seed_local && mseed.cryptedseed) request.cryptedseed = mseed.cryptedseed;
             $.ajax({
                 url: yiiOptions.revealSeedURL,
                 type: 'POST',
@@ -62,9 +63,18 @@ $(function () {
                 }
                 var seed = '';
                 try {
-                    seed = mseed.seed_local
-                        ? CryptoJS.AES.decrypt(mseed.seed_local, data.password, {format: CryptoJSAesJson}).toString(CryptoJS.enc.Utf8)
-                        : String(data.seed || '');
+                    var opened = (wallet.keystore || wallet.prv_php) ? WalletKeys.open(wallet, data.password) : null;
+                    if (opened && opened.upgraded) {
+                        writeData('wallet', opened.upgraded);
+                        wallet = opened.upgraded;
+                    }
+                    if (opened && opened.seed) {
+                        seed = opened.seed;
+                    } else if (mseed.seed_local) {
+                        seed = CryptoJS.AES.decrypt(mseed.seed_local, data.password, {format: CryptoJSAesJson}).toString(CryptoJS.enc.Utf8);
+                    } else {
+                        seed = String(data.seed || '');
+                    }
                 } catch (e) {
                     seed = '';
                 }
@@ -75,7 +85,7 @@ $(function () {
                 var list = $('#masterSeed').empty();
                 seed.trim().split(/\\s+/).forEach(function (word) { $('<li>').text(word).appendTo(list); });
                 // old format: the seed is re-encrypted here and the server copy is dropped
-                if (!mseed.seed_local) {
+                if (!mseed.seed_local && mseed.cryptedseed && data.seed) {
                     writeData('mseed', {id: mseed.id, seed_local: CryptoJS.AES.encrypt(seed.trim(), data.password, {format: CryptoJSAesJson}).toString()});
                 }
                 if (data.upgraded.crypted_pin) {
