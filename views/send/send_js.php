@@ -37,6 +37,7 @@ $options = [
     'nogasError' => Yii::t('app','You have no gas to generate transaction.'),
     'enoughgasError' => Yii::t('app','You have no enough gas to generate transaction.'),
     'recipientError' => Yii::t('app','Recipient address not entered.'),
+    'selfSendError' => Yii::t('app', 'You cannot send tokens to your own wallet.'),
     'htmlTransactionBody' => '<div class="alert alert-warning">
                                 <p class="generating">'.Yii::t('app','Generating transaction...').'</p>
                                 <div class="button-spinner spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div>
@@ -92,6 +93,7 @@ $wallet_send = <<<JS
         $('#error-summary').hide().text('');
 
         if ($("#sendform-to").val() == '') error = yiiOptions.recipientError;
+        else if ($("#sendform-to").val().trim().toLowerCase() === String($("#sendform-from").val()).toLowerCase()) error = yiiOptions.selfSendError;
         else if (!(Number(amount) > 0)) error = yiiOptions.invalidAmountError;
         else if (countDecimals(amount) > yiiOptions.poaDecimals) error = yiiOptions.decimalError;
         else if (amountUnits(amount) > BigInt(yiiOptions.balanceUnits)) error = yiiOptions.higherError;

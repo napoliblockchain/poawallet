@@ -586,6 +586,7 @@ bisogna effettuare il login da ciascuno, effettuare l\'abilitazione ed assicurar
     'The transaction was not sent. Please try again.' => 'La transazione non è stata inviata. Riprova.',
     'Amount to send:' => 'Importo da inviare:',
     'Balance after the transfer:' => 'Saldo dopo l\'invio:',
+    'You cannot send tokens to your own wallet.' => 'Non puoi inviare token al tuo stesso wallet.',
     'Camera scan' => 'Scansione con fotocamera',
     'Use a maximum of {count} decimal places.' => 'Usa al massimo {count} cifre decimali.',
     'You have no gas to generate transaction.' => 'Non hai gas per generare la transazione.',

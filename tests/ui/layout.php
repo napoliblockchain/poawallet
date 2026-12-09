@@ -182,6 +182,7 @@ check(str_contains($send, 'Balance after the transfer:') && str_contains($send, 
     && !str_contains($send, 'Transaction fee:') && !str_contains($send, 'Asset:'), 'Send dialog: balance after the transfer, no fee in Gwei');
 check(str_contains($send, '"balanceUnits":"' . $balanceUnits . '"') && str_contains($send, 'amountUnits(amount) > BigInt(yiiOptions.balanceUnits)'),
     'Send: balance compared in token units (' . $balanceUnits . ')');
+check(str_contains($send, '=== String($("#sendform-from").val()).toLowerCase()) error = yiiOptions.selfSendError'), 'Send: own wallet as recipient stopped before the confirmation');
 foreach (['sendform-to', 'sendform-amount', 'sendform-memo', 'sendform-from', 'error-summary'] as $id) {
     check(str_contains($send, 'id="' . $id . '"'), 'Send script hook kept: ' . $id);
 }
