@@ -155,4 +155,20 @@ foreach (['wizard' => app\controllers\WizardController::class, 'restore' => app\
 }
 check(addressOf(7) === $old && addressOf(8) === $old, 'guest requests save nothing');
 
+// --- SIP-045 step B: the seed never goes to wallet/crypt, it is encrypted and decrypted in the browser ---
+foreach (['wizard', 'restore'] as $name) {
+    $js = file_get_contents("$root/views/$name/_js.php");
+    $crypt = substr($js, strpos($js, 'url: yiiOptions.cryptURL'), 400);
+    check(str_contains($crypt, "'pass': password") && !preg_match("/'seed'\\s*:/", $crypt), "$name: wallet/crypt receives only the password");
+    check(!str_contains($js, 'cryptedseed') && str_contains($js, 'seed_local : seed_local')
+        && str_contains($js, 'CryptoJS.AES.encrypt(seed, password, {format: CryptoJSAesJson})'), "$name: seed saved encrypted with the wallet password");
+}
+$master = file_get_contents("$root/views/users/manage-masterseed_js.php");
+check(str_contains($master, "'prv_pas': wallet.prv_pas") && str_contains($master, 'CryptoJS.AES.decrypt(mseed.seed_local, data.password'),
+    'master seed page unlocks the password and decrypts the seed in the browser');
+check(str_contains($master, 'if (!mseed.seed_local) request.cryptedseed') && str_contains($master, "writeData('mseed', {id: mseed.id, seed_local:"),
+    'old-format seed sent only until converted, then replaced by the browser copy');
+$view = file_get_contents("$root/views/users/view.php");
+check(str_contains($view, 'AesJsonAsset::register($this);'), 'account page loads the AES library for the seed');
+
 echo 'PASS ' . $checks . " wallet form checks\n";
