@@ -82,7 +82,6 @@ var dbPromise = idb.open('poawallet', 1, function(db) {
 // datas with same id will be overwritten, otherwise
 // wil be added
 function writeData(table, data) {
-	console.log('[IndexedDb storing datas]', table, data);
 	return dbPromise
 		.then(function(db) {
 			var tx = db.transaction(table, 'readwrite');
@@ -93,7 +92,6 @@ function writeData(table, data) {
 }
 
 function readAllData(table) {
-	console.log("[IndexedDb read table]", table);
 	return dbPromise
 		.then(function(db) {
 			var tx = db.transaction(table, 'readonly');
@@ -103,7 +101,6 @@ function readAllData(table) {
 }
 
 function readFromId(table,id) {
-	console.log("[IndexedDb read table from id]", table, id);
 	return dbPromise
 		.then(function(db) {
 			var tx = db.transaction(table, 'readonly');
@@ -113,7 +110,6 @@ function readFromId(table,id) {
 }
 
 function clearAllData(table) {
-	console.log("[IndexedDb delete table]", table);
   return dbPromise
     .then(function(db) {
       var tx = db.transaction(table, 'readwrite');
@@ -133,7 +129,6 @@ function deleteItemFromData(table, id){
 			return tx.complete;
 		})
 		.then(function(){
-			console.log('Item deleted');
 		});
 }
 
@@ -201,9 +196,7 @@ function showTransactionRow(tx){
 		$('<tr data-key="' + tx.id_token + '"><td>' + tx.row + '</td></tr>').prependTo(".table-98 > tbody");
 	}
 	$('tr[data-key="' + tx.id_token + '"]').addClass("animationTransaction");
-	console.log('[w_ethtx] push options',tx.pushoptions)
 	if (Object.keys(tx.pushoptions).length === 0){
-		console.log('[w_ethtx] push options è vuoto');
 	}else{
 		displayPushNotification(tx.pushoptions);
 	}
@@ -216,7 +209,6 @@ function checkPendingTransactions(){
 	readAllData('np-send-erc20')
 	.then(function(data) {
 		for (var dt of data) {
-			console.log(`[single dt]`,dt);
 			var postData = new FormData();
 			postData.append('id', dt.id);
 			postData.append('pending', true);
@@ -240,7 +232,6 @@ var erc20 = {
 	isReadySent: function(id){
 		readFromId('np-send-erc20',id)
 		.then(function(data) {
-			console.log('[isReadySent]: checking data from np-send-erc20 salvato dal SW', data);
 			erc20.manageData('ready', data, id);
 		});
 	},
@@ -248,14 +239,12 @@ var erc20 = {
 	isPending: function(id){
 		readFromId('np-send-erc20',id)
 		.then(function(data) {
-			console.log('[isPending]: checking data from np-send-erc20 salvato dal SW', data);
 			erc20.manageData('pending', data, id);
 		});
 	},
 	manageData: function(type, data, id){
 		if (typeof data[0] !== 'undefined' && data[0].id == id && data[0].status != 'new' )
 		{
-			console.log('['+type+'] id token è:', id);
 			$('.generating').addClass('animationTransaction');
 			$('.generating').html(data[0].row);
 			$('#total-balance').addClass('animationBalanceIn');
@@ -265,7 +254,6 @@ var erc20 = {
 			$('.js-initial-amount').hide();
 			$('.js-final-amount').html(data[0].formatted_balance).show().addClass('animationBalanceIn');
 
-			console.log('['+type+' push options]', data[0].pushoptions);
 
 			// il server manda pushoptions null quando non c'e' una notifica da mostrare
 			if (data[0].pushoptions && typeof data[0].pushoptions.title !== 'undefined'){
@@ -283,11 +271,9 @@ var erc20 = {
 		}
 	},
 	bypassIos: function (tag){
-		console.log('[No SW- bypass for Ios] Evento sincronizzazione invio token trovato!');
 			readAllData(tag)
 			.then(function(data) {
 				for (var dt of data) {
-					console.log('[No SW- bypass for Ios] fetching sync-send-erc20',dt);
 					var postData = new FormData();
 						postData.append('id', dt.id);
 						//postData.append('chainBlock', dt.chainBlock);
@@ -300,12 +286,10 @@ var erc20 = {
 						return response.json();
 					})
 					.then(function(json) {
-						console.log('[No SW- bypass for Ios] Risposta di send/validateTransaction',json);
 						writeData('np-send-erc20', json);
 
 					})
 					.catch(function(err){
-						console.log('[No SW- bypass for Ios] Error while checking send-erc20 data', err);
 					})
 				}
 				//per sicurezza cancello tutto da indexedDB

@@ -38,7 +38,6 @@ $wallet_restore = <<<JS
     // controlla il seed inserito
     seedField.addEventListener('input', function(e) {
         var insertedSeed = $.trim(e.target.value).toLowerCase();
-        console.log('[verify]:', insertedSeed);
         if (WordCount(insertedSeed) != 12 ){
           $('#seed-error').show().text(yiiOptions.invalidSeed12Word+WordCount(insertedSeed) );
           return;
@@ -98,7 +97,6 @@ $wallet_restore = <<<JS
     			var pwd_crypted  = data.cryptedpass;
     			var seed_crypted  = data.cryptedseed;
     			var iduser_crypted  = data.cryptediduser;
-    			//console.log('vault',password,seed);
     			lw.keystore.createVault({
                     password: password,
     			    seedPhrase: seed,
@@ -113,8 +111,6 @@ $wallet_restore = <<<JS
                 		        try {
                     		          ks.generateNewAddress(pwDerivedKey, 1);
                 		        } catch (err) {
-                    		          console.log(err);
-                    		          console.trace();
                 		        }
                 		        var address = ks.getAddresses()[0];
                 		        var prv_key = ks.exportPrivateKey(address, pwDerivedKey);
@@ -125,7 +121,6 @@ $wallet_restore = <<<JS
         							prv_php 	: CryptoJS.AES.encrypt(JSON.stringify(prv_key), password, {format: CryptoJSAesJson}).toString(),
         							prv_pas		: pwd_crypted,
         						};
-                                console.log('[Restore]: address: ', address);
 
                                 clearAllData('wallet')
                                 .then(function () {
@@ -162,7 +157,6 @@ $wallet_restore = <<<JS
     				});
     		},
     		error: function(j){
-    			console.log('ajax error',j);
     		}
     	});
     }
@@ -172,11 +166,8 @@ $wallet_restore = <<<JS
     	if (deferredPrompt) {
     		deferredPrompt.prompt();
     		deferredPrompt.userChoice.then(function(choiceResult) {
-    			 console.log('[deferred prompt]',choiceResult.outcome);
     			if (choiceResult.outcome === 'dismissed') {
-    	  			console.log('[deferred prompt] User cancelled installation');
     			} else {
-    	  			console.log('[deferred prompt] User added to home screen');
     			}
     		});
     		deferredPrompt = null;
