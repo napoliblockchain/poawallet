@@ -99,7 +99,9 @@ check((new app\controllers\WizardController('wizard', Yii::$app))->createAction(
 asUser(7);
 $crypted = call('crypt', ['pass' => 'wallet-password', 'seed' => 'seed words']);
 check(WebApp::decryptForUser($crypted['cryptedpass'], 7)['value'] === 'wallet-password', 'crypt binds password to user');
-check(WebApp::decryptForUser($crypted['cryptedseed'], 8) === null, 'crypted seed not usable by another user');
+check(WebApp::decryptForUser($crypted['cryptedpass'], 8) === null, 'crypted password not usable by another user');
+// SIP-045 step B: the seed is encrypted in the browser; crypt never wraps or echoes it
+check(!array_key_exists('cryptedseed', $crypted) && !str_contains(json_encode($crypted), 'seed words'), 'crypt ignores a posted seed');
 
 // --- verify-pin ---
 $pin = WebApp::encryptForUser('54321', 7);
@@ -122,34 +124,46 @@ for ($i = 0; $i < 5; $i++) {
 $locked = call('verify-pin', ['crypted_pin' => $pin9, 'pin' => '11111']);
 check(Yii::$app->response->statusCode === 429 && $locked['valid'] === false, 'PIN locked after 5 failures, even with the right PIN');
 
-// --- reveal-seed: solo con il PIN, 3 errori = blocco ---
+// --- reveal-seed: solo con il PIN, 3 errori = blocco; restituisce la password del wallet, non il seed (SIP-045) ---
 asUser(7);
-$wallet = ['cryptedseed' => WebApp::encryptForUser('seed words', 7), 'crypted_pin' => WebApp::encryptForUser('54321', 7)];
+$wallet = ['prv_pas' => WebApp::encryptForUser('wallet-password', 7), 'crypted_pin' => WebApp::encryptForUser('54321', 7)];
 $seed = call('reveal-seed', $wallet + ['pin' => '54321']);
-check($seed['success'] === true && $seed['seed'] === 'seed words', 'seed revealed with the correct PIN');
-check($seed['upgraded'] === ['cryptedseed' => null, 'crypted_pin' => null], 'no upgrade for bound values');
+check($seed['success'] === true && $seed['password'] === 'wallet-password', 'correct PIN unlocks the wallet password');
+check(!array_key_exists('seed', $seed), 'seed saved in the browser: the server returns no seed');
+check($seed['upgraded'] === ['crypted_pin' => null, 'prv_pas' => null], 'no upgrade for bound values');
 check((int) Yii::$app->db->createCommand("SELECT COUNT(*) FROM logs WHERE description LIKE 'Master seed revealed%'")->queryScalar() === 1, 'seed reveal written to audit log');
-check(call('reveal-seed', ['cryptedseed' => $wallet['cryptedseed'], 'pin' => '54321'])['success'] === false, 'no PIN set: seed cannot be revealed');
+check(call('reveal-seed', ['prv_pas' => $wallet['prv_pas'], 'pin' => '54321'])['success'] === false, 'no PIN set: seed cannot be revealed');
 check(call('reveal-seed', $wallet + ['pin' => '5432'])['success'] === false, 'PIN must have 5 digits');
+Yii::$app->cache->delete('wallet-secret-attempts:seed:7');
+$noPassword = call('reveal-seed', ['crypted_pin' => $wallet['crypted_pin'], 'pin' => '54321']);
+check($noPassword['success'] === false && !isset($noPassword['password']), 'missing wallet password: nothing returned');
+$otherPassword = call('reveal-seed', ['prv_pas' => WebApp::encryptForUser('wallet-password', 8)] + $wallet + ['pin' => '54321']);
+check($otherPassword['success'] === false && !isset($otherPassword['password']), "another user's wallet password is not unwrapped");
+$badSeed = call('reveal-seed', $wallet + ['pin' => '54321', 'cryptedseed' => 'tampered']);
+check($badSeed['success'] === false && !isset($badSeed['password']), 'invalid old-format seed: nothing returned');
 // anche questi tentativi contano: contatore azzerato per provare la sequenza di blocco da capo
 Yii::$app->cache->delete('wallet-secret-attempts:seed:7');
 $wrong = call('reveal-seed', $wallet + ['pin' => '00000']);
-check($wrong['success'] === false && !isset($wrong['seed']) && $wrong['locked'] === false, 'wrong PIN: no seed, not yet locked');
+check($wrong['success'] === false && !isset($wrong['password']) && $wrong['locked'] === false, 'wrong PIN: no password, not yet locked');
 check(call('reveal-seed', $wallet + ['pin' => '22222'])['locked'] === false, 'second wrong PIN: still not locked');
 $third = call('reveal-seed', $wallet + ['pin' => '11111']);
 check($third['success'] === false && $third['locked'] === true, 'third failure locks the seed');
 $locked = call('reveal-seed', $wallet + ['pin' => '54321']);
-check(Yii::$app->response->statusCode === 429 && $locked['success'] === false && !isset($locked['seed']), 'locked: no seed even with the right PIN');
+check(Yii::$app->response->statusCode === 429 && $locked['success'] === false && !isset($locked['password']), 'locked: no password even with the right PIN');
 check(Yii::$app->cache->get('wallet-secret-attempts:seed:7') !== false, 'seed lock kept in cache (24 hours)');
 check(call('verify-pin', ['crypted_pin' => $wallet['crypted_pin'], 'pin' => '54321'])['valid'] === true, 'seed lock does not lock the PIN unlock screen');
 Yii::$app->cache->delete('wallet-secret-attempts:seed:7');
 asUser(8);
 check(call('reveal-seed', $wallet + ['pin' => '54321'])['success'] === false, 'other user cannot reveal seed with stolen ciphertexts');
 asUser(7);
-$legacySeed = call('reveal-seed', ['cryptedseed' => WebApp::encrypt('seed words'), 'crypted_pin' => WebApp::encrypt('54321'), 'pin' => '54321']);
-check($legacySeed['success'] === true
-    && WebApp::decryptForUser($legacySeed['upgraded']['cryptedseed'], 7)['value'] === 'seed words'
-    && WebApp::decryptForUser($legacySeed['upgraded']['crypted_pin'], 7)['value'] === '54321', 'legacy seed and PIN upgraded to bound format');
+// seed still saved in the old server format: returned one last time so the browser converts it
+$bound = call('reveal-seed', $wallet + ['pin' => '54321', 'cryptedseed' => WebApp::encryptForUser('seed words', 7)]);
+check($bound['success'] === true && $bound['seed'] === 'seed words' && $bound['password'] === 'wallet-password', 'old-format seed returned once with the password for conversion');
+$legacy = call('reveal-seed', ['cryptedseed' => WebApp::encrypt('seed words'), 'crypted_pin' => WebApp::encrypt('54321'),
+    'prv_pas' => WebApp::encrypt('wallet-password'), 'pin' => '54321']);
+check($legacy['success'] === true && $legacy['seed'] === 'seed words'
+    && WebApp::decryptForUser($legacy['upgraded']['crypted_pin'], 7)['value'] === '54321'
+    && WebApp::decryptForUser($legacy['upgraded']['prv_pas'], 7)['value'] === 'wallet-password', 'legacy seed, PIN and password upgraded');
 expectHttp(400, fn() => call('reveal-seed', $wallet + ['pin' => '54321'], 'POST', false), 'reveal-seed requires CSRF token');
 
 echo 'PASS ' . $checks . " wallet secrets checks\n";
