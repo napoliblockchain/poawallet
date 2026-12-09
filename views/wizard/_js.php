@@ -129,7 +129,6 @@ $(function () {
         let walletentropy = await generateEntropy(64);
     	seed = lw.keystore.generateRandomSeed(walletentropy);
 
-    	$('#wizardwalletform-seed').val(seed);
 
         return await seed;
     }
