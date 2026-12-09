@@ -1,4 +1,4 @@
-<script type="module">
+<script type="module" nonce="<?= \yii\helpers\Html::encode($this->cspNonce()) ?>">
   import QrScanner from "/js/qrcodescanner/qr-scanner/qr-scanner.min.js";
   QrScanner.WORKER_PATH = '/js/qrcodescanner/qr-scanner/qr-scanner-worker.min.js';
 

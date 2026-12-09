@@ -5,13 +5,14 @@
 function pinPad(handler, delConfirm, clearReset) {
 	var dots = '';
 	for (var i = 0; i < 5; i++) dots += '<i class="fa fa-circle easy-dot-' + i + '" aria-hidden="true"></i>';
+	// azioni con attributi data-* e un solo gestore delegato: nessun onclick inline (Content-Security-Policy, SIP-045)
 	var keys = '';
 	[1, 2, 3, 4, 5, 6, 7, 8, 9].forEach(function (n) {
-		keys += '<button type="button" class="wallet-pin-key" onclick="' + handler + '(' + n + ')">' + n + '</button>';
+		keys += '<button type="button" class="wallet-pin-key" data-pin-handler="' + handler + '" data-pin-digit="' + n + '">' + n + '</button>';
 	});
-	keys += '<button type="button" class="wallet-pin-key wallet-pin-key-text clear" onclick="easy_pin_clear(' + clearReset + ')" aria-label="Clear">C</button>'
-		+ '<button type="button" class="wallet-pin-key" onclick="' + handler + '(0)">0</button>'
-		+ '<button type="button" class="wallet-pin-key wallet-pin-key-text del" onclick="easy_pin_del(' + delConfirm + ')" aria-label="Delete"><i class="fas fa-backspace" aria-hidden="true"></i></button>';
+	keys += '<button type="button" class="wallet-pin-key wallet-pin-key-text clear" data-pin-clear="' + (clearReset === 'false' ? 'false' : 'true') + '" aria-label="Clear">C</button>'
+		+ '<button type="button" class="wallet-pin-key" data-pin-handler="' + handler + '" data-pin-digit="0">0</button>'
+		+ '<button type="button" class="wallet-pin-key wallet-pin-key-text del" data-pin-del="' + delConfirm + '" aria-label="Delete"><i class="fas fa-backspace" aria-hidden="true"></i></button>';
 	return '<div class="easy-numpad-frame wallet-pin" id="easy-numpad-frame">'
 		+ '<div class="wallet-pin-dots" aria-live="polite">' + dots + '</div>'
 		+ '<div class="easy-numpad-output alert-dark" aria-hidden="true"></div>'
@@ -24,17 +25,33 @@ var pin_numpad = pinPad('easypin', 'false', '');
 var pin_confirm_numpad = pinPad('easypinconfirm', 'true', 'false');
 var pin_ask_numpad = pinPad('easypinconfirm', 'true', 'false');
 
+var pinHandlers = { easypin: function (n) { easypin(n); }, easypinconfirm: function (n) { easypinconfirm(n); } };
+$(document).on('click', '[data-pin-digit]', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var handler = pinHandlers[this.getAttribute('data-pin-handler')];
+	if (handler) handler(Number(this.getAttribute('data-pin-digit')));
+});
+$(document).on('click', '[data-pin-clear]', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	easy_pin_clear(this.getAttribute('data-pin-clear') !== 'false');
+});
+$(document).on('click', '[data-pin-del]', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	easy_pin_del(this.getAttribute('data-pin-del') === 'true');
+});
+
 navigator.vibrate = navigator.vibrate || navigator.webkitVibrate || navigator.mozVibrate || navigator.msVibrate;
 
 function easypin(num) {
-  event.stopPropagation();
 	var pinDigits = 4; //in tutto richiede 5 cifre
 
   if (navigator.vibrate){
     navigator.vibrate(60);
   }
   var pin = $('#pin_password').val();
-	console.log('lunghezza pin',pin.length);
 
 	if (pin.length <= pinDigits){
 		//$('.easy-numpad-output').append('*');
@@ -52,7 +69,6 @@ function easypin(num) {
 
 // cancella un singolo carattere del pin
 function easy_pin_del(confirm=false) {
-	event.preventDefault();
 		if (navigator.vibrate){
 		navigator.vibrate(60);
 	}
@@ -71,8 +87,6 @@ function easy_pin_del(confirm=false) {
 	var pin_password = $('#'+input).val();
   	var pin_password_deleted = pin_password.slice(0, -1);
 
-	console.log('[pin] pin_password:',pin_password);
-	console.log('[pin] pin_password_deleted:',pin_password_deleted.length);
 
 	$('.easy-dot-'+pin_password_deleted.length).removeClass('filled');
 
@@ -85,13 +99,12 @@ function easy_pin_del(confirm=false) {
 
 //svuota il contenuto del pin
 function easy_pin_clear(reset=true) {
-  event.preventDefault();
 
 	if (navigator.vibrate){
     navigator.vibrate(60);
   }
 	//$('.easy-numpad-output').text('');
-	for (i = 0; i < 5; i++){
+	for (var i = 0; i < 5; i++){
 		$('.easy-dot-'+i).removeClass('filled');
 	}
 
@@ -123,14 +136,12 @@ function dropNumpad(reset=false){
 }
 
 function easypinconfirm(num) {
-  event.stopPropagation();
 	var pinDigits = 4; //in tutto richiede 5 cifre
 
   if (navigator.vibrate) {
     navigator.vibrate(60);
   }
   var pin = $('#pin_password_confirm').val();
-	console.log('lunghezza conferma pin',pin.length);
 
 	if (pin.length <= pinDigits){
 		$('.easy-dot-'+pin.length).addClass('filled');
