@@ -4,6 +4,7 @@ use yii\helpers\Html;
 use yii\helpers\Url;
 use yii\widgets\DetailView;
 use app\assets\AccountValueAsset;
+use app\assets\AesJsonAsset;
 use app\components\WebApp;
 
 
@@ -18,6 +19,8 @@ $this->registerJs(
 );
 
 AccountValueAsset::register($this);
+// the master seed is decrypted in the browser (SIP-045)
+AesJsonAsset::register($this);
 
 include ('manage-options_js.php');
 include ('manage-pin_js.php');
