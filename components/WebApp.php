@@ -406,7 +406,24 @@ class WebApp extends Component
     public static function notificationRow(Notifications $data, bool $unread, string $when): string
     {
         $icon = self::Icon(strpos((string) $data->description, 'token') !== false ? 'token' : $data->type);
-        $status = (string) $data->status;
+        return Html::a(
+            '<span class="wallet-tx-icon bg-primary-lt text-primary"><i class="' . Html::encode($icon) . '" aria-hidden="true"></i></span>'
+            . '<span class="wallet-tx-body"><span class="d-block text-break' . ($unread ? ' fw-bold' : '') . '">'
+            . Html::encode(Yii::t('app', (string) $data->description)) . '</span>'
+            . '<span class="d-block small text-secondary">' . Html::encode($when)
+            . ' ' . self::statusBadge((string) $data->status, 'ms-1')
+            . '</span></span>'
+            . ($unread ? '<span class="badge bg-primary badge-empty flex-shrink-0" title="' . Html::encode(Yii::t('app', 'Unread')) . '"></span>' : ''),
+            self::notificationUrl((string) $data->url),
+            ['class' => 'wallet-tx' . ($unread ? ' wallet-notify-unread' : ''), 'data-notify-id' => (int) $data->id]
+        );
+    }
+
+    /**
+     * Badge dello stato di una transazione o notifica, tradotto; stringa vuota per stati sconosciuti.
+     */
+    public static function statusBadge(string $status, string $class = ''): string
+    {
         $labels = [
             'new' => Yii::t('app', 'New'),
             'pending' => Yii::t('app', 'Pending'),
@@ -414,18 +431,9 @@ class WebApp extends Component
             'failed' => Yii::t('app', 'Not completed'),
             'expired' => Yii::t('app', 'Expired'),
         ];
-        $badge = ['complete' => 'bg-success-lt', 'failed' => 'bg-danger-lt', 'expired' => 'bg-warning-lt'][$status] ?? 'bg-secondary-lt';
-        return Html::a(
-            '<span class="wallet-tx-icon bg-primary-lt text-primary"><i class="' . Html::encode($icon) . '" aria-hidden="true"></i></span>'
-            . '<span class="wallet-tx-body"><span class="d-block text-break' . ($unread ? ' fw-bold' : '') . '">'
-            . Html::encode(Yii::t('app', (string) $data->description)) . '</span>'
-            . '<span class="d-block small text-secondary">' . Html::encode($when)
-            . (isset($labels[$status]) ? ' <span class="badge ' . $badge . ' ms-1">' . Html::encode($labels[$status]) . '</span>' : '')
-            . '</span></span>'
-            . ($unread ? '<span class="badge bg-primary badge-empty flex-shrink-0" title="' . Html::encode(Yii::t('app', 'Unread')) . '"></span>' : ''),
-            self::notificationUrl((string) $data->url),
-            ['class' => 'wallet-tx' . ($unread ? ' wallet-notify-unread' : ''), 'data-notify-id' => (int) $data->id]
-        );
+        if (!isset($labels[$status])) return '';
+        $color = ['complete' => 'bg-success-lt', 'failed' => 'bg-danger-lt', 'expired' => 'bg-warning-lt'][$status] ?? 'bg-secondary-lt';
+        return Html::tag('span', Html::encode($labels[$status]), ['class' => trim('badge ' . $color . ' ' . $class)]);
     }
 
     /**
