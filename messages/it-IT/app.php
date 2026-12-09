@@ -17,6 +17,12 @@
  * NOTE: this file must be saved in UTF-8 encoding.
  */
 return [
+    'Are you sure you want to delete selected items?' => 'Vuoi eliminare gli elementi selezionati?',
+    'Cancel' => 'Annulla',
+    'Expired' => 'Scaduta',
+    'Not completed' => 'Non completata',
+    'Notifications not deleted. Please try again.' => 'Notifiche non eliminate. Riprova.',
+    'Pending' => 'In attesa',
     'Support' => 'Supporto',
     'Reload' => 'Aggiorna',
     'Try reloading the page, otherwise contact support.' => 'Prova ad aggiornare la pagina, altrimenti contatta il supporto tecnico.',
@@ -33,6 +39,7 @@ return [
     'A "{alias}" transaction has been completed.' => 'Una transazione "{alias}" è stata completata.',
     'A transaction has been completed.' => 'Una transazione è stata completata.',
     'A transaction you "{alias}" has been completed.' => 'Una transazione che hai "{alias}" è stata completata.',
+    'Unread' => 'Da leggere',
     'You received a new transaction of {amount} {symbol}.' => 'Hai ricevuto una nuova transazione di {amount} {symbol}.',
     'A transaction you sent of {amount} {symbol} has been completed.' => 'Una transazione che hai inviato di {amount} {symbol} è stata completata.',
     'Account activation' => 'Attivazione account',

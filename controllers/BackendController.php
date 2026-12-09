@@ -10,9 +10,7 @@ use yii\filters\VerbFilter;
 
 use app\models\Notifications;
 use app\models\NotificationsReaders;
-use app\models\MPWallets;
 
-use yii\helpers\Url;
 use yii\helpers\Html;
 
 use app\components\WebApp;
@@ -103,118 +101,69 @@ class BackendController extends Controller
 		Yii::$app->response->format = Response::FORMAT_JSON;
 		return ['success'=>true,'response'=>$update];
 	}
+
+	/**
+	 * Pannello notifiche: contatori e HTML delle ultime 5 (righe da WebApp::notificationRow).
+	 * Nessun gestore inline: azioni via data-notify-* in notifications-MainWorker.js.
+	 */
 	public function actionNotify()
 	{
-		$fromAddress = null;
 		$userId = Yii::$app->user->id;
+		$news = NotificationsReaders::find()
+			->andWhere(['id_user' => $userId])
+			->latest()
+			->all();
 
-		if ($userId !== null) {
-			$fromAddress = MPWallets::find()->userAddress($userId);
+		$response = [
+			'userId' => (int) $userId,
+			'countedRead' => 0,
+			'countedUnread' => 0,
+			'htmlTitle' => '',
+			'htmlContent' => '',
+			'playSound' => false,
+			'playAlarm' => false,
+		];
+		foreach ($news as $item) {
+			$item->alreadyread == 0 ? $response['countedUnread']++ : $response['countedRead']++;
+		}
+		Yii::$app->response->format = Response::FORMAT_JSON;
+
+		if ($news === []) {
+			$response['htmlContent'] = '<li class="text-secondary text-center py-4">'
+				. Html::encode(Yii::t('app', 'You have no messages to read.')) . '</li>';
+			return $response;
 		}
 
-		$news = NotificationsReaders::find()
-            ->andWhere(['id_user' => $userId])
-            ->latest()
-            ->all();
+		$response['htmlTitle'] = '<li class="d-flex align-items-center justify-content-between gap-2">'
+			. '<span class="notify-htmlTitle">' . Html::encode(Yii::t('app',
+				'You have {n,plural,=0{read all messages.} =1{one unread message.} other{# unread messages.}}',
+				['n' => $response['countedUnread']])) . '</span>'
+			. ($response['countedUnread'] > 0
+				? '<button type="button" class="btn btn-link btn-sm p-0 text-secondary notify-readAll" data-notify-read-all>'
+					. Html::encode(Yii::t('app', 'Mark all as read')) . '</button>'
+				: '')
+			. '</li>';
 
-       $response['userId'] = (int)$userId;
-	   $response['countedRead'] = 0;
-	   $response['countedUnread'] = 0;
-	   $response['htmlTitle'] = '';
-	   $response['htmlContent'] = ''; // ex content
-	   $response['playSound'] = false;
-	   $response['playAlarm'] = false;
-
-	   foreach ($news as $key => $item) {
-		   ($item->alreadyread == 0 ? $response['countedUnread'] ++ : $response['countedRead'] ++);
-	   }
-
-	   $x=1;
-	   foreach ($news as $key => $item) {
-		   if ($x == 1){
-			   $response['htmlTitle'] .= '<li>
-		 			 <div class="d-flex align-items-center justify-content-between">
-		 				 <div class="d-flex align-items-center">
-		 				   <div class="coin-name notify-htmlTitle">'
-					   . Html::encode(\Yii::t('app',
-						   'You have {n,plural,=0{read all messages.} =1{one unread message.} other{# unread messages.}}', ['n' => $response['countedUnread']]
-					   ))
-					   .'</div>
-
-		 				 </div>
-		 				 <div class="notify-readAll">
-		 				   <a href="#" onclick="notify.openAllEnvelopes();"><small class="text-muted d-block markall">'. Yii::t('app','Mark all as read') .'</small></a>
-		 				 </div>
-		 			   </div>
-		 		 </li>';
-		   }
-		   // Leggo la notifica tramite key
-		   $notify = Notifications::findOne($item->id_notification);
-           if ($notify === null) { continue; }
-
-		   $notifi__icon = WebApp::Icon($notify->type.'err');
-		   $notifi__color = WebApp::Color($notify->status);
-
-		   // verifico che sia un allarme
-		   if ($notify->type == 'alarm' && $item->alreadyread == 0)
-			   $response['playAlarm'] = true;
-
-			$parsedurl = parse_url($notify->url);
-
-			$classUnread = '';
-			if ($item->alreadyread == 0) {
-				$classUnread = 'bg-secondary-light';
+		$shown = 0;
+		foreach ($news as $item) {
+			$notify = Notifications::findOne($item->id_notification);
+			if ($notify === null) {
+				continue;
 			}
+			if ($notify->type == 'alarm' && $item->alreadyread == 0) {
+				$response['playAlarm'] = true;
+			}
+			$response['htmlContent'] .= '<li class="notify-row">' . WebApp::notificationRow($notify,
+				(int) $item->alreadyread === 0, Yii::$app->formatter->asRelativeTime($notify->timestamp)) . '</li>';
+			if (++$shown >= 5) {
+				break;
+			}
+		}
+		$response['htmlContent'] .= '<li class="text-center">'
+			. Html::a(Html::encode(Yii::t('app', 'Manage notifications')), ['messages/index'], ['class' => 'text-secondary'])
+			. '</li>';
 
-			$response['htmlContent'] .= '<li class='.$classUnread.'>
-			<a onclick="notify.openEnvelope('.$notify->id.', event); return false;"
-				href="'.htmlentities('/index.php?'.($parsedurl['query'] ?? '')).'"
-				id="news_'.$notify->id.'">
-	   			<div class="d-flex justify-content-between">
-
-	                       <div class="p-2 text-info n otice-icon av ailable" st yle="min-width:30px;">
-	                           <i class="'.$notifi__icon.'"></i>
-	                       </div>
-
-	                       <div class="mr-auto p-2">
-	                         <p class="coin-name">'.Html::encode(Yii::t('app',$notify->description)).'</p>
-						   </div>
-				</div>
-
-							<div class="text-right">';
-							 // se il tipo notifica è help o contact ovviamente non mostro il prezzo della transazione
-								// 	 && $notify->type <> 'contact'
-								// 	 && $notify->type <> 'alarm'
-							 	$response['htmlContent'] .= '
-								 <small class="text-muted">'.Yii::$app->formatter->asRelativeTime($notify->timestamp).'</small>
-							 </div>
-
-	               </div>
-			   </a>
-	   		</li>';
-
-		   $x++;
-		   if ($x>5)
-			   break;
-	   }
-	   if ($response['countedRead'] == 0 && $response['countedUnread'] == 0){
-		   $response['htmlContent'] .= '<div class="notifi__title">';
-		   $response['htmlContent'] .= '<p>' . Yii::t('app','You have no messages to read.') . '</p>';
-		   $response['htmlContent'] .= '</div>';
-	   }else{
-			//    </div>
-		   $response['htmlContent'] .= '<li>
-   			<div class="d-flex align-items-center justify-content-between">
-                   <div class="d-flex align-items-center">
-                       <a href="'.htmlentities(Url::to(['messages/index'])).'" class="text-muted">'.Yii::t('app','Manage notifications').'</a>
-                   </div>
-               </div>
-   		</li>';
-	   }
-
-	   Yii::$app->response->format = Response::FORMAT_JSON;
-	   return $response;
-
+		return $response;
 	}
 
 }

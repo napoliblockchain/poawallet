@@ -73,9 +73,14 @@ $users = app\controllers\UsersController::class;
 check(load($users, 1, 1) !== null, 'user: own profile');
 check(load($users, 2, 1) === null, 'user: other profile denied');
 
-$messages = app\controllers\MessagesController::class;
-check(load($messages, 20, 1) !== null, 'message: own notification');
-check(load($messages, 21, 1) === null, 'message: other user notification denied');
+// notifiche: l'eliminazione tocca solo le righe dell'utente collegato, anche se la selezione contiene id altrui
+Yii::$app->user->setIdentity(new OwnershipTestIdentity(1));
+Yii::$app->request->setBodyParams(['keys' => ['20', '21']]);
+$deleted = (new app\controllers\MessagesController('messages', Yii::$app))->actionDelete();
+check($deleted === ['success' => true, 'deleted' => 1], 'message: delete reports only own rows');
+check((int) $db->createCommand('SELECT COUNT(*) FROM mp_notifications_readers WHERE id = 20')->queryScalar() === 0, 'message: own notification deleted');
+check((int) $db->createCommand('SELECT COUNT(*) FROM mp_notifications_readers WHERE id = 21')->queryScalar() === 1, 'message: other user notification kept');
+Yii::$app->set('response', new yii\web\Response());
 
 // controller doppioni /settings/* rimossi: reti e token solo da BlockchainsController e SmartcontractsController
 check(!class_exists('app\\controllers\\settings\\BlockchainsController') && !class_exists('app\\controllers\\settings\\TokensController'), 'duplicate settings controllers removed');

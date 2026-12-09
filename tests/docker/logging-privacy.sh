@@ -10,10 +10,10 @@ php_test() {
         --user 33:33 --memory 256m --cpus 1 --pids-limit 64 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
         -v "$root/config:/var/www/config:ro" -v "$root/components:/var/www/components:ro" \
         -v "$root/controllers:/var/www/controllers:ro" -v "$root/models:/var/www/models:ro" \
-        -v "$root/views:/var/www/views:ro" -v "$root/tests:/var/www/tests:ro" \
+        -v "$root/views:/var/www/views:ro" -v "$root/tests:/var/www/tests:ro" -v "$root/web/js:/var/www/web/js:ro" \
         --entrypoint php "$image" "/var/www/tests/security/$1.php" "${2:-prod}"
 }
-for test in logging-privacy error-handler wallet-secrets wallet-forms ownership access-control; do
+for test in logging-privacy error-handler wallet-secrets wallet-forms ownership access-control notifications; do
     php_test "$test"
 done
 php_test logging-privacy dev

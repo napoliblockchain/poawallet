@@ -7,12 +7,13 @@ use yii\data\ActiveDataProvider;
 use app\models\NotificationsReaders;
 
 use yii\web\Controller;
-use yii\web\NotFoundHttpException;
+use yii\web\BadRequestHttpException;
+use yii\web\Response;
 use yii\filters\VerbFilter;
 use yii\filters\AccessControl;
 
 /**
- * BoltTokensController implements the CRUD actions for BoltTokens model.
+ * Elenco notifiche dell'utente ed eliminazione delle righe selezionate.
  */
 class MessagesController extends Controller
 {
@@ -33,7 +34,7 @@ class MessagesController extends Controller
                 ],
             ],
             'verbs' => [
-                'class' => VerbFilter::className(),
+                'class' => VerbFilter::class,
                 'actions' => [
                     'delete' => ['POST'],
                 ],
@@ -42,8 +43,7 @@ class MessagesController extends Controller
     }
 
     /**
-     * Lists all BoltTokens models.
-     * @return mixed
+     * Elenco notifiche dell'utente, le più recenti per prime.
      */
     public function actionIndex()
     {
@@ -68,48 +68,26 @@ class MessagesController extends Controller
     }
 
     /**
-     * Displays a single BoltTokens model.
-     * @param integer $id
-     * @return mixed
-     * @throws NotFoundHttpException if the model cannot be found
-     */
-    public function actionView($id)
-    {
-        return $this->render('view', [
-            'model' => $this->findModel($id),
-        ]);
-    }
-
-    /**
-     * Deletes an existing Notifications model.
-     * If deletion is successful, the browser will be redirected to the 'index' page.
-     * @param integer $id
-     * @return mixed
-     * @throws NotFoundHttpException if the model cannot be found
+     * Elimina le notifiche selezionate dell'utente (POST keys[] = id di mp_notifications_readers).
+     * Solo righe dell'utente collegato; risposta JSON, la pagina si ricarica dal browser.
      */
     public function actionDelete()
     {
-        $json = json_decode($_POST['keys']);
-
-        foreach ($json as $idx => $key)
-            $this->findModel($key)->delete();
-
-        return $this->redirect(['index']);
-    }
-
-    /**
-     * Finds the BoltTokens model based on its primary key value.
-     * If the model is not found, a 404 HTTP exception will be thrown.
-     * @param integer $id
-     * @return Notifications the loaded model
-     * @throws NotFoundHttpException if the model cannot be found
-     */
-    protected function findModel($id)
-    {
-        if (($model = NotificationsReaders::findOne(['id' => $id, 'id_user' => Yii::$app->user->id])) !== null) {
-            return $model;
+        Yii::$app->response->format = Response::FORMAT_JSON;
+        $keys = Yii::$app->request->post('keys');
+        if (!is_array($keys) || $keys === [] || count($keys) > 100) {
+            throw new BadRequestHttpException('Invalid selection');
         }
+        $ids = [];
+        foreach ($keys as $key) {
+            $id = is_scalar($key) ? filter_var($key, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) : false;
+            if ($id === false) {
+                throw new BadRequestHttpException('Invalid selection');
+            }
+            $ids[] = $id;
+        }
+        $deleted = NotificationsReaders::deleteAll(['id' => array_unique($ids), 'id_user' => Yii::$app->user->id]);
 
-        throw new NotFoundHttpException(Yii::t('app', 'The requested page does not exist.'));
+        return ['success' => true, 'deleted' => $deleted];
     }
 }

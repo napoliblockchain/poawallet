@@ -390,22 +390,57 @@ class WebApp extends Component
 		return ($sent == 'sent' ? '<h5 class="text-warning">-' : '<h5 class="text-success">+') . $price . '</h5>';
 	}
 
-    /** Riga di una notifica (elenco messaggi): testo e link codificati; vecchi link index.php?r= resi assoluti. */
+    /** Riga di una notifica (elenco messaggi). */
     public static function showMessagesRow($item)
     {
         $data = Notifications::findOne($item->id_notification);
         if ($data === null) return '';
+        return self::notificationRow($data, (int) $item->alreadyread === 0,
+            Yii::$app->formatter->asDatetime((int) $data->timestamp, 'php:d/m/Y H:i'));
+    }
+
+    /**
+     * Riga di una notifica, uguale nel pannello e nell'elenco messaggi. Testo e link codificati;
+     * il click (notifications-MainWorker.js, data-notify-id) la segna come letta e apre il link.
+     */
+    public static function notificationRow(Notifications $data, bool $unread, string $when): string
+    {
         $icon = self::Icon(strpos((string) $data->description, 'token') !== false ? 'token' : $data->type);
-        $url = (string) $data->url;
-        if (str_starts_with($url, 'index.php')) $url = '/' . $url;
-        $badge = ['complete' => 'bg-success-lt', 'expired' => 'bg-warning-lt'][$data->status] ?? 'bg-secondary-lt';
+        $status = (string) $data->status;
+        $labels = [
+            'new' => Yii::t('app', 'New'),
+            'pending' => Yii::t('app', 'Pending'),
+            'complete' => Yii::t('app', 'Complete'),
+            'failed' => Yii::t('app', 'Not completed'),
+            'expired' => Yii::t('app', 'Expired'),
+        ];
+        $badge = ['complete' => 'bg-success-lt', 'failed' => 'bg-danger-lt', 'expired' => 'bg-warning-lt'][$status] ?? 'bg-secondary-lt';
         return Html::a(
             '<span class="wallet-tx-icon bg-primary-lt text-primary"><i class="' . Html::encode($icon) . '" aria-hidden="true"></i></span>'
-            . '<span class="wallet-tx-body"><span class="d-block text-break">' . Html::encode(Yii::t('app', (string) $data->description)) . '</span>'
-            . '<span class="d-block small text-secondary">' . Html::encode(Yii::$app->formatter->asDatetime((int) $data->timestamp, 'php:d/m/Y H:i'))
-            . ($data->status ? ' <span class="badge ' . $badge . ' text-capitalize ms-1">' . Html::encode($data->status) . '</span>' : '') . '</span></span>',
-            preg_match('~^(/|https?://)~i', $url) ? $url : '#',
-            ['class' => 'wallet-tx']
+            . '<span class="wallet-tx-body"><span class="d-block text-break' . ($unread ? ' fw-bold' : '') . '">'
+            . Html::encode(Yii::t('app', (string) $data->description)) . '</span>'
+            . '<span class="d-block small text-secondary">' . Html::encode($when)
+            . (isset($labels[$status]) ? ' <span class="badge ' . $badge . ' ms-1">' . Html::encode($labels[$status]) . '</span>' : '')
+            . '</span></span>'
+            . ($unread ? '<span class="badge bg-primary badge-empty flex-shrink-0" title="' . Html::encode(Yii::t('app', 'Unread')) . '"></span>' : ''),
+            self::notificationUrl((string) $data->url),
+            ['class' => 'wallet-tx' . ($unread ? ' wallet-notify-unread' : ''), 'data-notify-id' => (int) $data->id]
         );
+    }
+
+    /**
+     * Link di una notifica sempre interno al wallet: vecchi "index.php?r=" resi assoluti, URL completi
+     * ridotti a percorso e query; tutto il resto (compreso "//host") diventa "#".
+     */
+    public static function notificationUrl(string $url): string
+    {
+        if (str_starts_with($url, 'index.php')) {
+            $url = '/' . $url;
+        } elseif (preg_match('~^https?://~i', $url)) {
+            $parts = parse_url($url);
+            if ($parts === false) return '#';
+            $url = ($parts['path'] ?? '/') . (isset($parts['query']) ? '?' . $parts['query'] : '');
+        }
+        return preg_match('~^/(?![/\\\\])~', $url) ? $url : '#';
     }
 }
