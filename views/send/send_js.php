@@ -42,7 +42,6 @@ $this->registerJs(
 $wallet_send = <<<JS
 
     var countDecimals = function(value) {
-        // console.log('[countDecimals]',Math.floor(value),value);
         if (Math.floor(value) != value)
             return value.toString().split(".")[1].length || 0;
         return 0;
@@ -107,7 +106,6 @@ $wallet_send = <<<JS
                 $('#amount-to-send-gas').html(yiiOptions.spinner);
             },
             success:function(data){
-                console.log('[gaslimit]: data from send/gaslimit controller',data);
                 if (data.success){
                     $('#amount-to-send-gas').text(data.gasLimit);
                     $('.js-confirm-submit').removeClass('disabled');
@@ -118,7 +116,6 @@ $wallet_send = <<<JS
                 }
             },
             error: function(j){
-                console.log(j);
             }
         });
     }
@@ -126,7 +123,6 @@ $wallet_send = <<<JS
     submitButton.addEventListener('click', function(event){
         event.preventDefault();
 		event.stopPropagation();
-        console.log('[Send Confirm]: button pressed');
 
         if ($('.js-confirm-submit').hasClass('disabled')){
             return false;
@@ -143,7 +139,6 @@ $wallet_send = <<<JS
 			prv_key : null,
 			prv_pas : null,
 		};
-		console.log('[Send]: sendPost senza chiave',sendPost);
 
 		// USO IL SERVICE WORKER
         // if ('serviceWorker' in navigator && 'SyncManager' in window){
@@ -169,7 +164,6 @@ $wallet_send = <<<JS
         						$('.transaction-details').html(yiiOptions.htmlTransactionBody);
         					},
             				success:function(data){
-            					console.log('[send]: data from generate-transaction controller',data);
                                 // password salvata nel formato precedente: sostituita con quella legata all'utente
                                 if (data.prv_pas_upgraded) {
                                     readAllData('wallet').then(function(stored) {
@@ -183,10 +177,8 @@ $wallet_send = <<<JS
                                 $('.button-spinner').remove();
                                 $('.generating').html(data.row);
                                 $('.pay-close').show();
-                                console.log('[Send]: loaded gas is: ', data.gas.balance);
 
                                 writeData('sync-send-erc20', data).then(function() {
-        							console.log('[Send]: Registered sync-send-erc20 request in indexedDB', data);
                                     if ('SyncManager' in window){
                                         return serWork.sync.register('sync-send-erc20');
                                     } else {
@@ -200,11 +192,9 @@ $wallet_send = <<<JS
 
             				},
             				error: function(j){
-            					console.log(j);
             				}
             			});
 					} else {
-						console.log('Chiave privata non trovata!');
 						return;
 					}
 				})
