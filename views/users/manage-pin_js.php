@@ -81,18 +81,15 @@ $(function () {
                 // svuoto la tabella
                 clearAllData('pin').then(function(){
                     writeData('pin', savePin).then(function() {
-                        console.log('Saved pin info in indexedDB', savePin);
                         setTimeout(function(){
                             location.href = location.href
                         }, 500);
                     })
                     .catch(function(err) {
-                        console.log(err);
                     });
                 });
             },
             error: function(j){
-                console.log('error',j);
             }
         });
     });
