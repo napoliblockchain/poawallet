@@ -11,7 +11,19 @@ $options = [
 
     'baseUrl' => Yii::$app->request->baseUrl,
     'language' => Yii::$app->language,
-    'sendURL' => Url::to(['/send/generate-transaction']),
+    // SIP-045: PIN -> password del wallet, transazione preparata dal server, firma nel browser, solo la firma al server
+    'unlockURL' => Url::to(['/wallet/unlock']),
+    'prepareURL' => Url::to(['/send/prepare']),
+    'submitURL' => Url::to(['/send/submit']),
+    'tokenAddress' => $blockchain->smartContract->smart_contract_address,
+    'chainId' => (string) $blockchain->blockchain->chain_id,
+    'signMessages' => [
+        'wrongPin' => Yii::t('app', 'PIN is wrong!'),
+        'tooManyAttempts' => Yii::t('app', 'Too many wrong PINs: the wallet is locked for 24 hours.'),
+        'walletNotFound' => Yii::t('app', 'The wallet keys are not on this device. Restore the wallet from your seed.'),
+        'mismatch' => Yii::t('app', 'The prepared transaction does not match your request: nothing was signed.'),
+        'failed' => Yii::t('app', 'The transaction was not sent. Please try again.'),
+    ],
     'gasLimitUrl' => Url::to(['/send/gas-limit']),
     'poaDecimals' => $blockchain->smartContract->decimals,
     'invalidAmountError' => Yii::t('app', 'Invalid amount!'),
@@ -120,91 +132,140 @@ $wallet_send = <<<JS
         });
     }
 
+    var pinModalEl = document.getElementById('sendPinModal');
+    var pinConfirm = document.getElementById('sendPinConfirm');
+    var sellOrderEl = document.getElementById('sellOrder');
+
+    function signError(message) {
+        $('.hide-content').hide();
+        $('.transaction-details').show().empty().append($('<div class="alert alert-danger mb-0">').text(message));
+        $('.pay-close').show();
+        bootstrap.Modal.getOrCreateInstance(sellOrderEl).show();
+    }
+
+    // conferma: PIN a ogni invio (decisione SIP-045); senza PIN si rimanda al profilo per impostarlo
     submitButton.addEventListener('click', function(event){
         event.preventDefault();
-		event.stopPropagation();
+        event.stopPropagation();
+        if ($('.js-confirm-submit').hasClass('disabled')) return false;
+        readAllData('pin').then(function (pin) {
+            var hasPin = typeof pin[0] !== 'undefined';
+            $('.send-pin-ask').prop('hidden', !hasPin);
+            $('.send-pin-missing').prop('hidden', hasPin);
+            $('#sendPinError').text('');
+            dropNumpad(true);
+            if (hasPin) $('.pin-send-numpad').append(pin_numpad);
+            pinConfirm.disabled = true;
+            bootstrap.Modal.getOrCreateInstance(sellOrderEl).hide();
+            bootstrap.Modal.getOrCreateInstance(pinModalEl, {backdrop: 'static', keyboard: false}).show();
+        });
+    });
+    $(document).on('wallet:pin-complete', function () { if (pinModalEl.classList.contains('show')) pinConfirm.disabled = false; });
+    $(document).on('wallet:pin-incomplete', function () { pinConfirm.disabled = true; });
+    pinModalEl.addEventListener('hidden.bs.modal', function () { dropNumpad(true); });
 
-        if ($('.js-confirm-submit').hasClass('disabled')){
-            return false;
-        }
+    pinConfirm.addEventListener('click', function () {
+        var request = { to: $('#sendform-to').val(), amount: $('#sendform-amount').val(), memo: $('#sendform-memo').val() };
+        var pin = $('#pin_password').val();
+        pinConfirm.disabled = true;
+        $('#sendPinError').text('');
+        Promise.all([readAllData('pin'), readAllData('wallet')]).then(function (stores) {
+            var storedPin = stores[0][0], wallet = stores[1][0];
+            if (typeof storedPin === 'undefined' || typeof wallet === 'undefined') {
+                $('#sendPinError').text(yiiOptions.signMessages.walletNotFound);
+                return;
+            }
+            $.ajax({
+                url: yiiOptions.unlockURL,
+                type: 'POST',
+                data: {'crypted_pin': storedPin.pin, 'pin': pin, 'prv_pas': wallet.prv_pas},
+                dataType: 'json'
+            }).done(function (data) {
+                if (!data.success) {
+                    $('#sendPinError').text(data.locked ? yiiOptions.signMessages.tooManyAttempts : yiiOptions.signMessages.wrongPin);
+                    easy_pin_clear();
+                    return;
+                }
+                if (data.upgraded.crypted_pin) {
+                    storedPin.pin = data.upgraded.crypted_pin;
+                    writeData('pin', storedPin);
+                }
+                if (data.upgraded.prv_pas) wallet.prv_pas = data.upgraded.prv_pas;
+                var opened;
+                try {
+                    opened = WalletKeys.open(wallet, data.password);
+                } catch (e) {
+                    $('#sendPinError').text(yiiOptions.signMessages.walletNotFound);
+                    return;
+                }
+                // wallet salvato nel formato precedente: chiave convertita in Web3 Secret Storage
+                if (opened.upgraded) {
+                    opened.upgraded.prv_pas = wallet.prv_pas;
+                    writeData('wallet', opened.upgraded);
+                } else if (data.upgraded.prv_pas) {
+                    writeData('wallet', wallet);
+                }
+                bootstrap.Modal.getOrCreateInstance(pinModalEl).hide();
+                $('.hide-content').hide();
+                $('.transaction-details').show().html(yiiOptions.htmlTransactionBody);
+                bootstrap.Modal.getOrCreateInstance(sellOrderEl).show();
+                signAndSend(opened.wallet, wallet.id, request);
+            }).fail(function (j) {
+                $('#sendPinError').text(j.status === 429 ? yiiOptions.signMessages.tooManyAttempts : yiiOptions.signMessages.wrongPin);
+                easy_pin_clear();
+            });
+        });
+    });
 
-        my_wallet = $('#sendform-from').val();
+    // il server prepara, il browser controlla destinatario, importo, token, rete e valore, firma; al server solo la firma
+    function signAndSend(signer, from, request) {
+        $.ajax({ url: yiiOptions.prepareURL, type: 'POST', data: request, dataType: 'json' })
+        .done(function (prepared) {
+            if (!prepared.success) return signError(prepared.error || yiiOptions.signMessages.failed);
+            var signature;
+            try {
+                WalletKeys.checkPrepared(prepared, {
+                    from: from, token: yiiOptions.tokenAddress, chainId: yiiOptions.chainId, decimals: yiiOptions.poaDecimals,
+                    to: request.to, amount: request.amount, memo: request.memo
+                });
+                signature = WalletKeys.sign(signer, prepared);
+            } catch (e) {
+                return signError(yiiOptions.signMessages.mismatch);
+            }
+            signer = null;
+            $.ajax({
+                url: yiiOptions.submitURL,
+                type: 'POST',
+                data: {id: prepared.id, r: signature.r, s: signature.s, v: signature.v},
+                dataType: 'json'
+            }).done(function (data) {
+                if (!data.success) return signError(data.error || yiiOptions.signMessages.failed);
+                sent(data);
+            }).fail(function (j) {
+                signError((j.responseJSON && j.responseJSON.message) || yiiOptions.signMessages.failed);
+            });
+        }).fail(function (j) {
+            signError((j.responseJSON && j.responseJSON.message) || yiiOptions.signMessages.failed);
+        });
+    }
 
-		var sendPost = {
-			id		: new Date().toISOString(), // id of indexedDB
-			from	: my_wallet,
-			to		: $('#sendform-to').val(),
-			amount	: $('#sendform-amount').val(),
-			memo 	: $('#sendform-memo').val(),
-			prv_key : null,
-			prv_pas : null,
-		};
-
-		// USO IL SERVICE WORKER
-        // if ('serviceWorker' in navigator && 'SyncManager' in window){
-        if ('serviceWorker' in navigator){
-			navigator.serviceWorker.ready
-			.then(function(sw) {
-				var serWork = sw; // firefox fix
-				//leggo la priv_key dallo storage
-				var prv_key = null;
-				readAllData('wallet').then(function(data) {
-                    if (typeof data[0] !== 'undefined') {
-						sendPost.prv_key = data[0].prv_php;
-						sendPost.prv_pas = data[0].prv_pas;
-
-                        $.ajax({
-            				url	: yiiOptions.sendURL, // ERC20 send url,
-            				type: "POST",
-            				data: sendPost,
-            				dataType: "json",
-                            beforeSend: function() {
-                                $('.hide-content').hide();
-                                $('.transaction-details').show();
-        						$('.transaction-details').html(yiiOptions.htmlTransactionBody);
-        					},
-            				success:function(data){
-                                // password salvata nel formato precedente: sostituita con quella legata all'utente
-                                if (data.prv_pas_upgraded) {
-                                    readAllData('wallet').then(function(stored) {
-                                        if (typeof stored[0] !== 'undefined') {
-                                            stored[0].prv_pas = data.prv_pas_upgraded;
-                                            writeData('wallet', stored[0]);
-                                        }
-                                    });
-                                }
-                                $('.generating').parent().removeClass('alert alert-warning');
-                                $('.button-spinner').remove();
-                                $('.generating').html(data.row);
-                                $('.pay-close').show();
-
-                                writeData('sync-send-erc20', data).then(function() {
-                                    if ('SyncManager' in window){
-                                        return serWork.sync.register('sync-send-erc20');
-                                    } else {
-                                        erc20.bypassIos('sync-send-erc20');
-                                        return true;
-                                    }
-        						})
-                                .then(function() {
-        							erc20.isReadySent(data.id);
-        						})
-
-            				},
-            				error: function(j){
-            				}
-            			});
-					} else {
-						return;
-					}
-				})
-			});
-		} else {
-            alert('Your browser don`t support service worker!');
-        }
-	});
-
-    
+    // inviata: riga della transazione e verifica della ricevuta dal service worker, come prima
+    function sent(data) {
+        $('.generating').parent().removeClass('alert alert-warning');
+        $('.button-spinner').remove();
+        $('.generating').html(data.row);
+        $('.pay-close').show();
+        if (!('serviceWorker' in navigator)) return;
+        navigator.serviceWorker.ready.then(function (sw) {
+            writeData('sync-send-erc20', data).then(function () {
+                if ('SyncManager' in window) return sw.sync.register('sync-send-erc20');
+                erc20.bypassIos('sync-send-erc20');
+                return true;
+            }).then(function () {
+                erc20.isReadySent(data.id);
+            });
+        });
+    }
 
 JS;
 

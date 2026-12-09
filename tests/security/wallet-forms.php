@@ -155,20 +155,33 @@ foreach (['wizard' => app\controllers\WizardController::class, 'restore' => app\
 }
 check(addressOf(7) === $old && addressOf(8) === $old, 'guest requests save nothing');
 
-// --- SIP-045 step B: the seed never goes to wallet/crypt, it is encrypted and decrypted in the browser ---
+// --- SIP-045 steps B and D: the seed never leaves the browser; key and seed go into a keystore (BIP44) ---
 foreach (['wizard', 'restore'] as $name) {
     $js = file_get_contents("$root/views/$name/_js.php");
     $crypt = substr($js, strpos($js, 'url: yiiOptions.cryptURL'), 400);
     check(str_contains($crypt, "'pass': password") && !preg_match("/'seed'\\s*:/", $crypt), "$name: wallet/crypt receives only the password");
-    check(!str_contains($js, 'cryptedseed') && str_contains($js, 'seed_local : seed_local')
-        && str_contains($js, 'CryptoJS.AES.encrypt(seed, password, {format: CryptoJSAesJson})'), "$name: seed saved encrypted with the wallet password");
+    check(str_contains($js, 'WalletKeys.fromSeed(seed)') && str_contains($js, 'keystore	: WalletKeys.lock(wallet, password, true)')
+        && str_contains($js, "clearAllData('mseed')"), "$name: key and seed stored in a keystore, no separate seed copy");
+    check(!str_contains($js, 'cryptedseed') && !str_contains($js, 'seed_local') && !str_contains($js, 'CryptoJS')
+        && !str_contains($js, 'lightwallet') && !preg_match('/\blw\./', $js), "$name: old seed storage and lightwallet gone");
+    check(str_contains($js, "\$('#wizardwalletform-address').val(wallet.address)"), "$name: only the address goes to the form");
 }
+check(str_contains(file_get_contents("$root/views/wizard/_js.php"), 'seed = WalletKeys.newSeed()'), 'wizard: new seed from browser entropy');
+$restore = file_get_contents("$root/views/restore/_js.php");
+check(str_contains($restore, 'WalletKeys.normalizeSeed(') && str_contains($restore, 'WalletKeys.isValidSeed(seed)'), 'restore: seed checked in the browser');
 $master = file_get_contents("$root/views/users/manage-masterseed_js.php");
-check(str_contains($master, "'prv_pas': wallet.prv_pas") && str_contains($master, 'CryptoJS.AES.decrypt(mseed.seed_local, data.password'),
-    'master seed page unlocks the password and decrypts the seed in the browser');
-check(str_contains($master, 'if (!mseed.seed_local) request.cryptedseed') && str_contains($master, "writeData('mseed', {id: mseed.id, seed_local:"),
-    'old-format seed sent only until converted, then replaced by the browser copy');
-$view = file_get_contents("$root/views/users/view.php");
-check(str_contains($view, 'AesJsonAsset::register($this);'), 'account page loads the AES library for the seed');
+check(str_contains($master, "'prv_pas': wallet.prv_pas") && str_contains($master, 'WalletKeys.open(wallet, data.password)'),
+    'master seed page unlocks the password and opens the keystore in the browser');
+check(str_contains($master, "writeData('wallet', opened.upgraded)"), 'old key format converted to a keystore on first unlock');
+check(str_contains($master, 'if (!mseed.seed_local && mseed.cryptedseed) request.cryptedseed')
+    && str_contains($master, 'CryptoJS.AES.decrypt(mseed.seed_local, data.password'),
+    'older seed copies still readable until replaced');
+foreach (['views/users/view.php', 'views/layouts/wizard.php', 'views/send/index.php'] as $file) {
+    check(str_contains(file_get_contents("$root/$file"), 'WalletKeysAsset::register($this);'), "$file loads the wallet key library");
+}
+check(!is_file("$root/assets/LightWalletAsset.php") && !is_file("$root/assets/AesJsonAsset.php") && !is_file("$root/web/src/ethjs/lightwallet.min.js"),
+    'lightwallet library removed');
+$asset = file_get_contents("$root/assets/WalletKeysAsset.php");
+check(str_contains($asset, 'ethers-6.17.0.umd.min.js') && str_contains($asset, 'bundles/walletkeys/wallet-keys.js'), 'key library bundle: ethers + wallet-keys');
 
 echo 'PASS ' . $checks . " wallet form checks\n";

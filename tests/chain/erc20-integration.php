@@ -192,6 +192,87 @@ check($check($saved->txhash) === ['success' => true, 'status' => 'complete'] && 
 $db->createCommand()->delete('mp_notifications_readers', ['id_user' => $userId])->execute();
 $db->createCommand()->delete('transactions', ['id_user' => $userId])->execute();
 
+// --- SIP-045 passo D: il server prepara, il browser firma (qui la stessa firma con la chiave del holder), il server invia ---
+$otherUserId = 990003;
+$db->createCommand()->delete('mp_users', ['id' => $otherUserId])->execute();
+$db->createCommand()->insert('mp_users', ['id' => $otherUserId, 'username' => 'chain-it-2@example.com', 'password' => 'x',
+    'oauth_provider' => 'test', 'email' => 'chain-it-2@example.com', 'status_activation_code' => 1])->execute();
+$api = function (string $action, array $post, bool $csrfOff = true, string $method = 'POST') use ($app) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_POST = $post;
+    $app->request->setBodyParams($post);
+    $app->request->enableCsrfValidation = !$csrfOff;
+    $app->response->clear();
+    $controller = new app\controllers\SendController('send', $app);
+    $app->controller = $controller;
+    try { return $controller->runAction($action); }
+    finally { $_SERVER['REQUEST_METHOD'] = 'GET'; $app->request->enableCsrfValidation = true; }
+};
+$httpCode = function (callable $fn) {
+    try { $fn(); } catch (yii\web\HttpException $e) { return $e->statusCode; }
+    return 200;
+};
+$signPrepared = function (array $prepared, string $key) {
+    $fields = ['nonce' => $prepared['nonce'], 'gasPrice' => $prepared['gasPrice'], 'gas' => $prepared['gasLimit'], 'to' => $prepared['to'],
+        'value' => $prepared['value'], 'data' => $prepared['data']];
+    $sig = (new kornrunner\Secp256k1())->sign(app\components\Erc20::signingHash($fields, (int) $prepared['chainId']), $key);
+    return ['id' => $prepared['id'], 'r' => '0x' . str_pad(gmp_strval($sig->getR(), 16), 64, '0', STR_PAD_LEFT),
+        's' => '0x' . str_pad(gmp_strval($sig->getS(), 16), 64, '0', STR_PAD_LEFT), 'v' => 27 + $sig->getRecoveryParam()];
+};
+$browserReference = bin2hex(random_bytes(16));
+$beforeBrowser = tokenBalanceRpc($tts['address'], $recipient);
+$prepared = $api('prepare', ['to' => $recipient, 'amount' => '1.25', 'memo' => 'napay:' . $browserReference, 'from' => '0x' . str_repeat('9', 40)]);
+check($prepared['success'] === true && strtolower($prepared['from']) === strtolower($holder) && $prepared['to'] === strtolower($tts['address'])
+    && $prepared['chainId'] === (string) $tts['chainId'] && $prepared['value'] === '0', 'send/prepare: sender is the registered wallet, never the posted one');
+check($prepared['data'] === app\components\Erc20::transferData($recipient, '125', $browserReference)
+    && (int) $prepared['nonce'] === hexdec(rpc('eth_getTransactionCount', [$holder, 'pending'])), 'send/prepare: transfer data with reference, pending nonce');
+$signature = $signPrepared($prepared, $holderKey);
+$submitted = $api('submit', $signature);
+check($submitted['success'] === true && $submitted['status'] === 'new' && str_contains($submitted['row'], 'wallet-tx'), 'send/submit: signed transfer accepted');
+$browserTx = app\models\Transactions::findOne(app\components\WebApp::decrypt($submitted['id']));
+check(waitReceipt($browserTx->txhash, $erc20)->status === '0x1'
+    && gmp_strval(gmp_sub(tokenBalanceRpc($tts['address'], $recipient), $beforeBrowser)) === '125', 'send/submit: mined, recipient received 1.25 TTS');
+$onChain = rpc('eth_getTransactionByHash', [$browserTx->txhash]);
+check(strtolower($onChain['from']) === strtolower($holder) && $onChain['input'] === $prepared['data'] && hexdec($onChain['gasPrice']) === 1000,
+    'send/submit: on chain exactly the prepared transfer, signed by the wallet');
+check($browserTx->from_address === strtolower($holder) && $browserTx->to_address === $recipient && (float) $browserTx->token_price === 1.25
+    && $browserTx->message === 'napay:' . $browserReference && $sentNotes() === 0, 'send/submit: recorded as sent, no notification before completion');
+check($httpCode(fn() => $api('submit', $signature)) === 400, 'send/submit: same prepared id cannot be sent twice');
+// firma di un'altra chiave: rifiutata e id consumato
+$prepared = $api('prepare', ['to' => $recipient, 'amount' => '0.01', 'memo' => '']);
+check($httpCode(fn() => $api('submit', $signPrepared($prepared, bin2hex(random_bytes(32))))) === 403, 'send/submit: signature of another key rejected (403)');
+check($httpCode(fn() => $api('submit', $signPrepared($prepared, $holderKey))) === 400, 'send/submit: rejected attempt consumes the prepared id');
+// firma alterata: r cambiato (altro firmatario) o s alto (EIP-2)
+$prepared = $api('prepare', ['to' => $recipient, 'amount' => '0.01', 'memo' => '']);
+$good = $signPrepared($prepared, $holderKey);
+$bumped = $good;
+$bumped['r'] = '0x' . str_pad(gmp_strval(gmp_add(gmp_init(substr($good['r'], 2), 16), 1), 16), 64, '0', STR_PAD_LEFT);
+check($httpCode(fn() => $api('submit', $bumped)) === 403, 'send/submit: altered r rejected');
+$prepared = $api('prepare', ['to' => $recipient, 'amount' => '0.01', 'memo' => '']);
+$good = $signPrepared($prepared, $holderKey);
+$highS = ['s' => '0x' . gmp_strval(gmp_sub(gmp_init('fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141', 16), gmp_init(substr($good['s'], 2), 16)), 16),
+    'v' => $good['v'] === 27 ? 28 : 27] + $good;
+check($httpCode(fn() => $api('submit', $highS)) === 400, 'send/submit: high-s twin of a valid signature rejected');
+// id di un altro utente, utente senza wallet, verbi, CSRF, importi
+$prepared = $api('prepare', ['to' => $recipient, 'amount' => '0.01', 'memo' => '']);
+$app->user->setIdentity(app\models\Users::findOne($otherUserId));
+check($httpCode(fn() => $api('submit', $signPrepared($prepared, $holderKey))) === 400, "send/submit: another user's prepared id rejected");
+check($httpCode(fn() => $api('prepare', ['to' => $recipient, 'amount' => '0.01'])) === 409, 'send/prepare: user without wallet (409)');
+$app->user->setIdentity(app\models\Users::findOne($userId));
+$ownerSubmit = $api('submit', $signPrepared($prepared, $holderKey));
+check($ownerSubmit['success'] === true && waitReceipt(app\models\Transactions::findOne(app\components\WebApp::decrypt($ownerSubmit['id']))->txhash, $erc20)->status === '0x1',
+    'send/submit: owner can still use it after the foreign attempt');
+check($httpCode(fn() => $api('prepare', [], true, 'GET')) === 405 && $httpCode(fn() => $api('submit', [], true, 'GET')) === 405, 'send/prepare and send/submit: POST only');
+check($httpCode(fn() => $api('prepare', ['to' => $recipient, 'amount' => '0.01'], false)) === 400
+    && $httpCode(fn() => $api('submit', ['id' => str_repeat('a', 32)], false)) === 400, 'send/prepare and send/submit: CSRF token required');
+foreach ([['to' => '0x1234', 'amount' => '1'], ['to' => $recipient, 'amount' => '0'], ['to' => $recipient, 'amount' => '1.001'],
+    ['to' => $recipient, 'amount' => '-1'], ['to' => $recipient, 'amount' => '1', 'memo' => str_repeat('m', 501)]] as $bad) {
+    check($httpCode(fn() => $api('prepare', $bad)) === 400, 'send/prepare rejects ' . json_encode(array_map(fn($v) => strlen($v) > 50 ? 'long' : $v, $bad)));
+}
+check($api('prepare', ['to' => $recipient, 'amount' => '999999999'])['success'] === false, 'send/prepare: amount above balance not prepared');
+$db->createCommand()->delete('transactions', ['id_user' => $userId])->execute();
+$db->createCommand()->delete('mp_users', ['id' => $otherUserId])->execute();
+
 // --- faucet gas (rete zerogas) ---
 Yii::$app->params['sealer_account_3'] = $holder;
 Yii::$app->params['sealer_prvkey_3'] = $holderKey;

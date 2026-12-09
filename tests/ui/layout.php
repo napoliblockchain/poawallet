@@ -90,13 +90,26 @@ $render = static function (string $route, array $params = []) use ($app): string
     $result = $app->runAction($route, $params);
     return is_string($result) ? $result : (string) $app->response->content;
 };
+// SIP-045 passo E: Content-Security-Policy con nonce; ogni script della pagina lo porta, niente codice inline altrove
+$csp = static function (string $html, string $page) use ($app): void {
+    $policy = (string) $app->response->headers->get('Content-Security-Policy');
+    check(preg_match("/(?:^|; )script-src 'self' 'nonce-([0-9a-f]{32})'(?:;|$)/", $policy, $m) === 1 && !str_contains($policy, 'unsafe-eval')
+        && str_contains($policy, "object-src 'none'") && str_contains($policy, "frame-ancestors 'none'") && str_contains($policy, "base-uri 'self'"),
+        "CSP: scripts only from the site or with the page nonce ($page)");
+    preg_match_all('/<script\b[^>]*>/i', $html, $tags);
+    $withNonce = array_filter($tags[0], static fn($tag) => str_contains($tag, ' nonce="' . $m[1] . '"'));
+    check($tags[0] !== [] && count($withNonce) === count($tags[0]), "CSP: every script tag carries the page nonce ($page, " . count($tags[0]) . ' tags)');
+    check(preg_match('/<[a-z][^>]*\son[a-z]+\s*=/i', $html) !== 1 && stripos($html, 'javascript:') === false, "CSP: no inline event handlers or javascript: links ($page)");
+};
 // --- profilo senza transazioni completate (somme nulle) e pagine di impostazione
 $profile = $render('users/view', ['id' => app\components\WebApp::encrypt($userId)]);
+$csp($profile, 'users/view');
 check(str_contains($profile, 'pincodeslider') && str_contains($profile, 'masterseedSlider') && str_contains($profile, 'js-push-btn-modal') && str_contains($profile, 'id="pinNewModal"'),
     'Profile without transactions renders, switches and PIN dialogs present');
 check(!str_contains($profile, 'anonymous.png') && str_contains($profile, 'fa-user'), 'Profile shows the user icon, no picture');
 foreach (['network/index' => 'network-block-number', 'messages/index' => 'notifications-form'] as $route => $marker) {
     $page = $render($route);
+    $csp($page, $route);
     check(str_contains($page, $marker) && !str_contains($page, 'ref-card'), 'Settings page restyled: ' . $route);
 }
 
@@ -119,6 +132,7 @@ check(str_contains($profile, "getOrCreateInstance(document.getElementById('pinNe
 
 // --- procedura guidata (layout dedicato, quattro passi senza il vecchio widget Bootstrap 3)
 $wizard = $render('wizard/index');
+$csp($wizard, 'wizard/index');
 check(substr_count($wizard, 'data-wizard-step=') === 4 && str_contains($wizard, 'id="seed-submit"') && str_contains($wizard, 'id="form-logout"')
     && !str_contains($wizard, 'glyphicon') && !str_contains($wizard, 'wizardwidget'), 'Wizard: four steps, new keys and logout, no legacy widget');
 check(!str_contains($wizard, '<b>Ui</b>'), 'Wizard greeting encodes the user name');
@@ -144,6 +158,7 @@ check($details('0x' . str_repeat('cd', 32)) === ['success' => false, 'status' =>
 check($details('0x12') === yii\web\BadRequestHttpException::class && $details('0x' . str_repeat('ef', 32)) === yii\web\NotFoundHttpException::class,
     'Transaction details: malformed hash 400, unknown or foreign transaction 404');
 $wallet = $render('wallet/index');
+$csp($wallet, 'wallet/index');
 check(str_contains($wallet, 'wallet-hero') && str_contains($wallet, 'wallet-actions') && str_contains($wallet, 'class="wallet-tx wallet-tx-in"'), 'Wallet: balance card, quick actions, incoming transaction row');
 check(preg_match('~id="pinRequestModal"[^>]*>\s*<div class="modal-dialog modal-fullscreen">~', $wallet) === 1
     && !preg_match('~id="pinRequestModal"[\s\S]*?btn-close[\s\S]*?id="pinRequestButton"~', $wallet), 'PIN lock screen is full screen with no way to close it');
@@ -151,17 +166,25 @@ check(!str_contains($wallet, $evil) && str_contains($wallet, htmlspecialchars($e
 check(str_contains($wallet, 'href="/transactions/view?id='), 'Transaction row links to the clean detail URL');
 check(!str_contains($wallet, 'From: 0x' . str_repeat('ab', 20)) && str_contains($wallet, 'title="0x' . str_repeat('ab', 20) . '"') && str_contains($wallet, 'From: 0xababababab…ababababab'), 'Counterpart address shortened in the row, full in the title');
 $send = $render('send/index');
+$csp($send, 'send/index');
 check(str_contains($send, 'id="send-form"') && str_contains($send, 'id="activate-camera-btn"') && str_contains($send, 'id="sellOrder"') && str_contains($send, 'class="modal fade" id="cameraPopup"'),
     'Send: form, camera button, confirmation and camera dialogs');
 check(str_contains($send, 'import QrScanner from "/js/qrcodescanner/') && !str_contains($send, '"./js/'), 'QR scanner loaded from absolute paths');
 check(str_contains($send, 'window.applyPaymentRequest = function') && str_contains($send, 'window.applyPaymentRequest(result)'), 'Scanned or pasted payment request filled by the same parser');
+check(preg_match('~id="sendPinModal"[^>]*>\s*<div class="modal-dialog modal-fullscreen">~', $send) === 1 && str_contains($send, 'pin-send-numpad')
+    && str_contains($send, 'id="sendPinConfirm"') && str_contains($send, 'class="send-pin-missing'), 'Send: full-screen PIN dialog to sign, with the no-PIN hint');
+check(str_contains($send, '/bundles/walletkeys/wallet-keys.js') && str_contains($send, '/src/ethjs/ethers-6.17.0.umd.min.js') && str_contains($send, '"prepareURL":"\/send\/prepare"')
+    && str_contains($send, '"submitURL":"\/send\/submit"') && str_contains($send, '"unlockURL":"\/wallet\/unlock"') && !str_contains($send, 'generate-transaction')
+    && !str_contains($send, 'lightwallet'), 'Send: signs in the browser (prepare, unlock, submit), old send endpoint not used');
 foreach (['sendform-to', 'sendform-amount', 'sendform-memo', 'sendform-from', 'sendform-balance', 'error-summary', 'amount-to-send-gas'] as $id) {
     check(str_contains($send, 'id="' . $id . '"'), 'Send script hook kept: ' . $id);
 }
 $receive = $render('receive/index');
+$csp($receive, 'receive/index');
 check(str_contains($receive, '<svg') && !str_contains($receive, '<desc>') && str_contains($receive, 'id="inputcopyWalletAddress"') && str_contains($receive, 'copyonClickAddress')
     && str_contains($receive, htmlspecialchars($tts['holder'])), 'Receive: QR, address and copy button');
 $list = $render('transactions/index');
+$csp($list, 'transactions/index');
 check(str_contains($list, 'table-96') && str_contains($list, 'wallet-tx') && !str_contains($list, $evil), 'Transactions: list with encoded rows');
 $detail = $render('transactions/view', ['id' => app\components\WebApp::encrypt($txId)]);
 check(!str_contains($detail, 'data-trans-check') && str_contains($detail, '<span class="badge bg-success-lt">Complete</span>') && str_contains($detail, '12.34')
@@ -171,11 +194,13 @@ $db->createCommand()->update('transactions', ['status' => 'new'], ['id' => $txId
 $detail = $render('transactions/view', ['id' => app\components\WebApp::encrypt($txId)]);
 check(str_contains($detail, 'data-trans-check="/transactions/get-transaction-details?txhash=0x' . str_repeat('cd', 32) . '"') && str_contains($detail, '>Pending</span>')
     && !str_contains($detail, 'onclick'), 'Transaction detail: pending shows the check button, bound by the bundle');
+$csp($detail, 'transactions/view');
 $db->createCommand()->delete('transactions', ['id' => $txId])->execute();
 
 // --- pagina di accesso comune alle app Napay: catena animata, marchio, supporter
 $app->user->setIdentity(null);
 $login = $render('site/login');
+$csp($login, 'site/login');
 check(str_contains($login, 'class="wallet-auth auth auth--wallet"') && str_contains($login, '<canvas class="auth-chain" aria-hidden="true">')
     && str_contains($login, '/bundles/auth/auth.css') && str_contains($login, '/bundles/auth/auth-chain.js'), 'Login: shared auth layout with animated chain');
 check(str_contains($login, 'na<span>pay</span><small>Wallet</small>') && str_contains($login, 'id="login-form"') && str_contains($login, 'class="auth-submit"')

@@ -19,8 +19,8 @@ $(function () {
 
         // intercetta il pulsante Remove PIN e mostra la schermata di inserimento pin
         var pinRemoveCode = document.querySelector('.pincodeslider-remove');
-        pinRemoveCode.addEventListener('click', function(){
-            event.stopPropagation();
+        pinRemoveCode.addEventListener('click', function(e){
+            e.stopPropagation();
             dropNumpad();
             // readFromId('isPinRequest',1)
             // .then(function(pReq){

@@ -7,6 +7,7 @@ use yii\filters\AccessControl;
 use yii\web\Controller;
 use yii\web\Response;
 use yii\web\HttpException;
+use yii\filters\VerbFilter;
 
 use app\models\Transactions;
 use app\components\WalletKeyCipher;
@@ -27,8 +28,9 @@ class SendController extends Controller
 {
 	public function beforeAction($action)
 	{
-    	$this->enableCsrfValidation = false;
-    	return parent::beforeAction($action);
+		// SIP-045: CSRF on the browser-signing endpoints; the old send stays as it was until it is removed (step F)
+		$this->enableCsrfValidation = in_array($action->id, ['prepare', 'submit'], true);
+		return parent::beforeAction($action);
 	}
 
 	/**
@@ -45,6 +47,13 @@ class SendController extends Controller
 						'allow' => true,
 						'roles' => ['@'],
 					],
+				],
+			],
+			'verbs' => [
+				'class' => VerbFilter::class,
+				'actions' => [
+					'prepare' => ['POST'],
+					'submit' => ['POST'],
 				],
 			],
 		];
@@ -194,31 +203,7 @@ class SendController extends Controller
 			throw new HttpException(505,'Error: '.$tx['message']);
 		}
 
-		//salva la transazione ERC20 in archivio
-		$timestamp = time();
-		$invoice_timestamp = $timestamp;
-
-		//calcolo expiration time
-		$totalseconds = 15 * 60; //poa_expiration è in minuti, * 60 lo trasforma in secondi
-		$expiration_timestamp = $timestamp + $totalseconds; //DEFAULT = 15 MINUTES
-
-		$tokens = new Transactions;
-		$tokens->id_user = $id_user;
-		$tokens->status = 'new';
-		$tokens->type = 'token';
-		$tokens->token_price = $amount;
-		$tokens->token_received = 0;
-		$tokens->invoice_timestamp = $invoice_timestamp;
-		$tokens->expiration_timestamp = $expiration_timestamp;
-		$tokens->from_address = $fromAccount;
-		$tokens->to_address = $toAccount;
-		$tokens->blocknumber = $block->number;
-		$tokens->txhash = $tx['tx'];
-		$tokens->message = $memo;
-
-		if (!($tokens->save())){
-			throw new HttpException(404,print_r($tokens->errors));
-		}
+		$tokens = $this->recordSent($id_user, $fromAccount, $toAccount, $amount, $memo, $tx['tx'], $block->number);
 
 		// nessuna notifica all'invio: mittente e destinatario la ricevono solo a transazione completata
 		// (actionValidateTransaction o indicizzatore wallet-realtime)
@@ -236,6 +221,125 @@ class SendController extends Controller
 
 		return $this->json($data);
  	}
+
+	/**
+	 * SIP-045 passo D: prepara un invio da firmare nel browser. Mittente = indirizzo registrato per l'utente (mai dal
+	 * browser), importo e saldo controllati qui. I campi restano in cache per 5 minuti, una sola volta, per l'utente.
+	 */
+	public function actionPrepare()
+	{
+		Yii::$app->response->format = Response::FORMAT_JSON;
+		$userId = (int) Yii::$app->user->id;
+		$from = MPWallets::find()->userAddress($userId);
+		if ($from === null) {
+			throw new HttpException(409, 'Wallet not found.');
+		}
+		$to = Yii::$app->request->post('to');
+		$memo = Yii::$app->request->post('memo', '');
+		$settings = Settings::poa($userId);
+		$units = Erc20::amountUnits(Yii::$app->request->post('amount'), (int) $settings->smartContract->decimals);
+		if (!is_string($to) || preg_match('/^0x[0-9a-fA-F]{40}$/D', $to) !== 1 || !is_string($memo) || mb_strlen($memo) > 500
+			|| $units === null || $units === '0') {
+			throw new \yii\web\BadRequestHttpException(Yii::t('app', 'Invalid request.'));
+		}
+		$ERC20 = new Erc20($userId);
+		if (gmp_cmp(gmp_init($units, 10), gmp_init((string) ($ERC20->tokenBalance($from) ?: '0'), 10)) > 0) {
+			return ['success' => false, 'error' => Yii::t('app', 'Amount is higher than Balance.')];
+		}
+		if ($settings->blockchain->zerogas == 1) {
+			$ERC20->loadGas($from);
+		}
+		$fields = [
+			'nonce' => (string) $ERC20->getNonce($from, 'pending'),
+			'gasPrice' => '1000',
+			'gas' => '2100000',
+			'to' => strtolower($settings->smartContract->smart_contract_address),
+			'value' => '0',
+			'data' => Erc20::transferData($to, $units, Erc20::napayReference($memo)),
+		];
+		$id = bin2hex(random_bytes(16));
+		$chainId = (int) $settings->blockchain->chain_id;
+		Yii::$app->cache->set(self::preparedKey($id), [
+			'user' => $userId, 'from' => strtolower($from), 'to' => $to, 'amount' => (string) Yii::$app->request->post('amount'),
+			'memo' => $memo, 'chainId' => $chainId, 'fields' => $fields,
+		], 300);
+
+		return [
+			'success' => true, 'id' => $id, 'from' => $from, 'chainId' => (string) $chainId, 'nonce' => $fields['nonce'],
+			'gasPrice' => $fields['gasPrice'], 'gasLimit' => $fields['gas'], 'to' => $fields['to'], 'value' => '0', 'data' => $fields['data'],
+		];
+	}
+
+	/**
+	 * SIP-045 passo D: riceve solo la firma (r, s, v) della transazione preparata, la ricompone con i campi in cache,
+	 * verifica che il firmatario sia il wallet dell'utente (ecrecover della chain) e la invia. Una sola volta per id.
+	 */
+	public function actionSubmit()
+	{
+		Yii::$app->response->format = Response::FORMAT_JSON;
+		$userId = (int) Yii::$app->user->id;
+		$id = Yii::$app->request->post('id');
+		$prepared = is_string($id) && preg_match('/^[0-9a-f]{32}$/D', $id) === 1 ? Yii::$app->cache->get(self::preparedKey($id)) : false;
+		if (!is_array($prepared) || $prepared['user'] !== $userId) {
+			throw new \yii\web\BadRequestHttpException(Yii::t('app', 'Transaction expired. Please try again.'));
+		}
+		Yii::$app->cache->delete(self::preparedKey($id));
+		$r = Yii::$app->request->post('r');
+		$s = Yii::$app->request->post('s');
+		$v = filter_var(Yii::$app->request->post('v'), FILTER_VALIDATE_INT);
+		if (!Erc20::validSignaturePart($r) || !Erc20::validSignaturePart($s, true) || !in_array($v, [27, 28], true)) {
+			throw new \yii\web\BadRequestHttpException(Yii::t('app', 'Invalid request.'));
+		}
+		$ERC20 = new Erc20($userId);
+		$signer = $ERC20->recoverSigner(Erc20::signingHash($prepared['fields'], $prepared['chainId']), $v, $r, $s);
+		if ($signer === null || $signer !== $prepared['from']) {
+			throw new \yii\web\ForbiddenHttpException(Yii::t('app', 'The signature does not match your wallet.'));
+		}
+		$sent = $ERC20->sendRaw(Erc20::serializeSigned($prepared['fields'], $prepared['chainId'], $v, $r, $s));
+		if ($sent['success'] !== 1) {
+			Yii::warning('Signed transfer not accepted by the node: ' . $sent['message'], __METHOD__);
+			return ['success' => false, 'error' => Yii::t('app', 'The network did not accept the transaction. Please try again.')];
+		}
+		$tokens = $this->recordSent($userId, $prepared['from'], $prepared['to'], $prepared['amount'], $prepared['memo'], $sent['tx'],
+			$ERC20->getBlockInfo()->number);
+
+		return [
+			'success' => true,
+			'id' => WebApp::encrypt($tokens->id), // chiave del record in IndexedDB per la verifica dal service worker
+			'status' => $tokens->status,
+			'url' => Url::to(['/send/validate-transaction']),
+			'row' => (new WebApp)->showTransactionRow($tokens, $prepared['from'], false, 'send'),
+		];
+	}
+
+	private static function preparedKey(string $id): string
+	{
+		return 'send-prepared:' . $id;
+	}
+
+	/** invio registrato in archivio, stato "new" fino alla ricevuta (validate-transaction o indicizzatore) */
+	private function recordSent(int $userId, string $from, string $to, $amount, $memo, string $txhash, $blockNumber): Transactions
+	{
+		$timestamp = time();
+		$tokens = new Transactions;
+		$tokens->id_user = $userId;
+		$tokens->status = 'new';
+		$tokens->type = 'token';
+		$tokens->token_price = $amount;
+		$tokens->token_received = 0;
+		$tokens->invoice_timestamp = $timestamp;
+		$tokens->expiration_timestamp = $timestamp + 15 * 60;
+		$tokens->from_address = $from;
+		$tokens->to_address = $to;
+		$tokens->blocknumber = $blockNumber;
+		$tokens->txhash = $txhash;
+		$tokens->message = $memo;
+		if (!$tokens->save()) {
+			Yii::error('Sent transaction not saved: ' . Json::encode(array_keys($tokens->errors)), __METHOD__);
+			throw new HttpException(500, Yii::t('app', 'Transaction sent but not saved. It will appear after the next sync.'));
+		}
+		return $tokens;
+	}
 
 	// cerca la ricevuta dal transaction hash
 	// funzione invocata dal sw
