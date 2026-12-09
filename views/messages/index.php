@@ -31,7 +31,7 @@ MessagesAsset::register($this);
         'emptyTextOptions' => ['class' => 'text-secondary text-center py-4'],
         'tableOptions' => ['class' => 'table-96 table wallet-tx-table table-vcenter mb-0'],
         'columns' => [
-            ['class' => 'yii\grid\CheckboxColumn', 'name' => 'id', 'contentOptions' => ['class' => 'ps-3 w-1'], 'checkboxOptions' => ['class' => 'form-check-input']],
+            ['class' => 'yii\grid\CheckboxColumn', 'name' => 'id', 'contentOptions' => ['class' => 'wallet-tx-check'], 'checkboxOptions' => ['class' => 'form-check-input']],
             ['format' => 'raw', 'value' => static fn($data) => app\components\WebApp::showMessagesRow($data)],
         ],
     ]) ?>
