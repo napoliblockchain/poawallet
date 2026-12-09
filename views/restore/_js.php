@@ -5,7 +5,6 @@ use yii\web\View;
 
 $options = [
     'invalidSeedMessage' => Yii::t('app','Invalid seed!'),
-    'invalidSeed12Word' => Yii::t('app','Seed hasn\'t 12 words! Words inserted are: '),
     'validSeedMessage' => Yii::t('app','Seed is correct!'),
     'spinner' => '<div class="button-spinner spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div>',
     'baseUrl' => Yii::$app->request->baseUrl,
@@ -24,7 +23,6 @@ $this->registerJs(
 $wallet_restore = <<<JS
 
 	var seed = null;
-	var lw = lightwallet;
 
     var wizardForm = document.querySelector('#wizard-form');
     var submitButton = document.querySelector('.seed-submit');
@@ -37,13 +35,9 @@ $wallet_restore = <<<JS
 
     // controlla il seed inserito
     seedField.addEventListener('input', function(e) {
-        var insertedSeed = $.trim(e.target.value).toLowerCase();
-        if (WordCount(insertedSeed) != 12 ){
-          $('#seed-error').show().text(yiiOptions.invalidSeed12Word+WordCount(insertedSeed) );
-          return;
-        }
-
-        if (!(isSeedValid(insertedSeed)) ){
+        var insertedSeed = WalletKeys.normalizeSeed(e.target.value);
+        if (!WalletKeys.isValidSeed(insertedSeed)) {
+          $('#seed-error').removeClass('alert-success').addClass('alert-danger');
           $('#seed-error').show().text(yiiOptions.invalidSeedMessage);
           return;
         }
@@ -58,11 +52,12 @@ $wallet_restore = <<<JS
   		event.preventDefault();
   		event.stopPropagation();
 
-		seed = $.trim($('#restore-seed').val()).toLowerCase();
-  		if (WordCount(seed) != 12 || !(isSeedValid(seed)) ){
-  			$('#seed-error').show().text(yiiOptions.invalidSeedMEssage);
+		seed = WalletKeys.normalizeSeed($('#restore-seed').val());
+  		if (!WalletKeys.isValidSeed(seed)) {
+  			$('#seed-error').removeClass('alert-success').addClass('alert-danger').show().text(yiiOptions.invalidSeedMessage);
   			return;
   		}
+  		$('.seed-submit').html(yiiOptions.spinner);
   		$('#seed-error').hide().text('');
 
   		// la password viene generata in automatico dal sistema di 32 caratteri
@@ -71,91 +66,35 @@ $wallet_restore = <<<JS
   		initializeVault(password,seed);
   	});
 
-	// verifica la validità di un seed
-	function isSeedValid(seed){
-		if (!lw.keystore.isSeedValid(seed))
-			return false;
-	 	else
-			return true;
-	}
-
-    // adesso salviamo in local storage il seed e la password
+    // SIP-045: chiave e seed cifrati qui con la password casuale del wallet (Web3 Secret Storage, BIP44);
+    // al server vanno solo la password, che torna cifrata e legata all'utente, e poi l'indirizzo
     function initializeVault(password, seed) {
-    	//prima crypto tramite php la pwd
     	$.ajax({
     		url: yiiOptions.cryptURL,
     		type: "POST",
     		data: {
-				// SIP-045 step B: only the random wallet password goes to the server, never the seed
 				'pass': password
     		},
     		dataType: "json",
-            beforeSend: function() {
-                $('.seed-submit').html(yiiOptions.spinner);
-            },
     		success:function(data){
-    			var pwd_crypted  = data.cryptedpass;
-				// seed encrypted here with the wallet password, same format as the private key
-				var seed_local  = CryptoJS.AES.encrypt(seed, password, {format: CryptoJSAesJson}).toString();
-    			var iduser_crypted  = data.cryptediduser;
-    			lw.keystore.createVault({
-                    password: password,
-    			    seedPhrase: seed,
-    			    hdPathString: "m/0'/0'/0'"
-    			},  function (err, ks) {
-                        ks.keyFromPassword(password,
-                            function (err, pwDerivedKey) {
-                		        if (!ks.isDerivedKeyCorrect(pwDerivedKey)) {
-                                    throw new Error("Incorrect derived key!");
-                		        }
-
-                		        try {
-                    		          ks.generateNewAddress(pwDerivedKey, 1);
-                		        } catch (err) {
-                		        }
-                		        var address = ks.getAddresses()[0];
-                		        var prv_key = ks.exportPrivateKey(address, pwDerivedKey);
-
-        						var walletPost = {
-        							id			: address, // id of indexedDB
-        							id_user		: iduser_crypted,
-        							prv_php 	: CryptoJS.AES.encrypt(JSON.stringify(prv_key), password, {format: CryptoJSAesJson}).toString(),
-        							prv_pas		: pwd_crypted,
-        						};
-
-                                clearAllData('wallet')
-                                .then(function () {
-                                    writeData('wallet', walletPost)
-                                    .then(function() {
-                                        //$('#cryptConferma').html('<img width=20 src="'+ajax_loader_url+'" alt="'+Yii.t('js','loading...')+'">');
-                                    })
-                                    .then(function() {
-                                        var seedPost = {
-                                            id : new Date().toISOString(), // id of indexedDB
-                                            seed_local : seed_local,
-                                        }
-                                        clearAllData('mseed')
-                                        .then(function() {
-                                            writeData('mseed', seedPost)
-                                            .then(function() {
-                                                // imposta il valore dell'address nella campo input nascosto
-                                                $('#wizardwalletform-address').val(address);
-                                                // Quindi, chiedo di installare la webapp sulla home del cell
-                                                saveOnDesktop();
-                                                // quindi invio il submit per salvare
-                                                // l'address in archivio
-                                                setTimeout(function(){
-                                                    wizardForm.submit ();
-                                                }, 50);
-                                            });
-
-                                        });
-                                    });
-
-                                });
-                            }
-                        )
-    				});
+                var wallet = WalletKeys.fromSeed(seed);
+                var walletPost = {
+                    id			: wallet.address, // id of indexedDB
+                    id_user		: data.cryptediduser,
+                    prv_pas		: data.cryptedpass,
+                    keystore	: WalletKeys.lock(wallet, password, true),
+                };
+                clearAllData('wallet')
+                .then(function () { return writeData('wallet', walletPost); })
+                // il seed è dentro il keystore: nessuna copia a parte
+                .then(function () { return clearAllData('mseed'); })
+                .then(function () {
+                    $('#wizardwalletform-address').val(wallet.address);
+                    saveOnDesktop();
+                    setTimeout(function(){
+                        wizardForm.submit();
+                    }, 50);
+                });
     		},
     		error: function(j){
     		}

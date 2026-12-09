@@ -26,6 +26,8 @@ $config = [
         '@npm'   => '@vendor/npm-asset',
     ],
     'components' => [
+        // SIP-045 passo E: Content-Security-Policy con nonce sugli script della pagina
+        'view' => ['class' => app\components\WalletView::class],
         'Erc20' => ['class' => 'app\components\Erc20'],
         'i18n' => [
             'translations' => [

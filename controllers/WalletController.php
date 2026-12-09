@@ -22,7 +22,7 @@ class WalletController extends Controller
 	{
 		Yii::$app->user->authTimeout = Yii::$app->params['user.rememberMeDuration'];
 		// CSRF only on the secret endpoints (pages using them send the token through yii.js)
-    	$this->enableCsrfValidation = in_array($action->id, ['verify-pin', 'reveal-seed'], true);
+    	$this->enableCsrfValidation = in_array($action->id, ['verify-pin', 'reveal-seed', 'unlock'], true);
     	return parent::beforeAction($action);
 	}
 
@@ -48,6 +48,7 @@ class WalletController extends Controller
 					'crypt' => ['POST'],
 					'verify-pin' => ['POST'],
 					'reveal-seed' => ['POST'],
+					'unlock' => ['POST'],
 				],
 			],
 		];
@@ -167,6 +168,33 @@ class WalletController extends Controller
 	 */
 	public function actionRevealSeed()
 	{
+		// SIP-045 step B: the seed is encrypted in the browser with the wallet password; after the PIN the server only
+		// unwraps that password. A seed still saved in the old server format is returned one last time for conversion.
+		$legacy = Yii::$app->request->post('cryptedseed');
+		$seed = $legacy === null ? null : WebApp::decryptForUser($legacy, (int) Yii::$app->user->id);
+		if ($legacy !== null && $seed === null) {
+			return $this->json(['success' => false, 'locked' => false]);
+		}
+		$data = $this->unlockWithPin('Master seed revealed');
+		if ($data['success'] && $seed !== null) $data['seed'] = $seed['value'];
+		return $data;
+	}
+
+	/**
+	 * Sblocco per firmare un invio nel browser (SIP-045 passo D): stesso PIN, stesso contatore e stesso blocco del
+	 * master seed (la chiave dà il controllo totale dei fondi). Restituisce la password del wallet, mai la chiave.
+	 */
+	public function actionUnlock()
+	{
+		return $this->unlockWithPin('Wallet unlocked to sign');
+	}
+
+	/**
+	 * PIN verificato contro quello cifrato salvato nel browser e legato all'utente; 3 errori bloccano per 24 ore.
+	 * Con il PIN corretto: password del wallet (prv_pas) e valori da aggiornare nel formato legato all'utente.
+	 */
+	private function unlockWithPin(string $event): array
+	{
 		if (self::tooManyAttempts('seed')) {
 			Yii::$app->response->statusCode = 429;
 			return $this->json(['success' => false, 'locked' => true]);
@@ -177,30 +205,24 @@ class WalletController extends Controller
 		if ($storedPin === null || preg_match('/^[0-9]{5}$/D', $pin) !== 1 || !hash_equals($storedPin['value'], $pin)) {
 			self::registerFailure('seed');
 			$locked = self::tooManyAttempts('seed');
-			if ($locked) Logs::write('Master seed locked after wrong PINs: ' . Yii::$app->user->identity->username);
+			if ($locked) Logs::write('Wallet secrets locked after wrong PINs: ' . Yii::$app->user->identity->username);
 			return $this->json(['success' => false, 'locked' => $locked]);
 		}
-		// SIP-045 step B: the seed is encrypted in the browser with the wallet password; after the PIN the server only
-		// unwraps that password. A seed still saved in the old server format is returned one last time for conversion.
 		$password = WebApp::decryptForUser(Yii::$app->request->post('prv_pas'), $userId);
-		$legacy = Yii::$app->request->post('cryptedseed');
-		$seed = $legacy === null ? null : WebApp::decryptForUser($legacy, $userId);
-		if ($password === null || ($legacy !== null && $seed === null)) {
+		if ($password === null) {
 			return $this->json(['success' => false, 'locked' => false]);
 		}
 		Yii::$app->cache->delete(self::attemptsKey('seed'));
-		Logs::write('Master seed revealed: ' . Yii::$app->user->identity->username);
+		Logs::write($event . ': ' . Yii::$app->user->identity->username);
 
-		$data = [
+		return $this->json([
 			'success' => true,
 			'password' => $password['value'],
 			'upgraded' => [
 				'crypted_pin' => $storedPin['legacy'] ? WebApp::encryptForUser($pin, $userId) : null,
 				'prv_pas' => $password['legacy'] ? WebApp::encryptForUser($password['value'], $userId) : null,
 			],
-		];
-		if ($seed !== null) $data['seed'] = $seed['value'];
-		return $this->json($data);
+		]);
 	}
 
 	/** tentativi e durata del blocco (secondi) per tipo di segreto: il seed dà il controllo totale dei fondi */

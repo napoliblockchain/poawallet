@@ -11,9 +11,10 @@ php_test() {
         -v "$root/config:/var/www/config:ro" -v "$root/components:/var/www/components:ro" \
         -v "$root/controllers:/var/www/controllers:ro" -v "$root/models:/var/www/models:ro" \
         -v "$root/views:/var/www/views:ro" -v "$root/tests:/var/www/tests:ro" -v "$root/web:/var/www/web:ro" \
+        -v "$root/assets:/var/www/assets:ro" \
         --entrypoint php "$image" "/var/www/tests/security/$1.php" "${2:-prod}"
 }
-for test in logging-privacy error-handler wallet-secrets wallet-forms ownership access-control notifications; do
+for test in logging-privacy error-handler wallet-secrets wallet-forms ownership access-control notifications sip045-signing; do
     php_test "$test"
 done
 php_test logging-privacy dev
@@ -24,9 +25,15 @@ docker run --rm --pull=never --network none --read-only --cap-drop ALL --securit
         node /app/tests/security/browser-privacy.cjs
         node /app/tests/security/seed-cipher.cjs
         node /app/tests/security/sip045-library.cjs
+        node /app/tests/security/wallet-keys.cjs
+        node /app/tests/security/send-dialog.cjs
         node /app/tests/offline-brand.cjs /app
         node --check /app/web/service-worker.js
         node --check /app/web/src/js/idb-utility.js
+        node --check /app/web/bundles/walletkeys/wallet-keys.js
+        node --check /app/web/js/pincode/pincode-utility.js
+        node --check /app/web/js/pincode/pincode-settings.js
+        node --check /app/web/js/global.script.js
     '
 docker run --rm --pull=never --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
     --user 33:33 --memory 256m --cpus 1 --pids-limit 64 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m \
@@ -34,7 +41,11 @@ docker run --rm --pull=never --network none --read-only --cap-drop ALL --securit
         set -eu
         for file in components/logging/PrivacyFileTarget.php config/web.php config/console.php \
             tests/security/logging-privacy.php views/restore/_js.php views/wizard/_js.php \
-            views/send/send_js.php views/wallet/index_js.php views/users/manage-pin_js.php; do
+            views/send/send_js.php views/wallet/index_js.php views/users/manage-pin_js.php \
+            views/users/manage-masterseed_js.php views/send/index.php views/send/qrcodescanner_js.php \
+            views/layouts/_header.php views/layouts/wizard.php views/users/view.php \
+            assets/WalletKeysAsset.php components/Erc20.php components/WalletView.php \
+            controllers/SendController.php controllers/WalletController.php; do
             php -l "/app/$file"
         done
     '
