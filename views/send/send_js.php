@@ -26,6 +26,9 @@ $options = [
     ],
     'gasLimitUrl' => Url::to(['/send/gas-limit']),
     'poaDecimals' => $blockchain->smartContract->decimals,
+    // saldo in unità minime del token (come in tokenBalance): confronti e saldo dopo l'invio senza arrotondamenti
+    'balanceUnits' => (string) $balance,
+    'locale' => Yii::$app->formatter->locale,
     'invalidAmountError' => Yii::t('app', 'Invalid amount!'),
     'decimalError' => Yii::t('app','Use a maximum of {count} decimal places.',[
         'count' => $blockchain->smartContract->decimals,
@@ -38,7 +41,6 @@ $options = [
                                 <p class="generating">'.Yii::t('app','Generating transaction...').'</p>
                                 <div class="button-spinner spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div>
                                 </div>',
-    'spinner' => '<div class="button-spinner spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div>',
     'zerogas' => $blockchain->blockchain->zerogas,
     //'textClose' => Yii::t('app','Close'),
     // ...
@@ -92,16 +94,29 @@ $wallet_send = <<<JS
         if ($("#sendform-to").val() == '') error = yiiOptions.recipientError;
         else if (!(Number(amount) > 0)) error = yiiOptions.invalidAmountError;
         else if (countDecimals(amount) > yiiOptions.poaDecimals) error = yiiOptions.decimalError;
-        else if (Number(amount) > Number($("#sendform-balance").val())) error = yiiOptions.higherError;
+        else if (amountUnits(amount) > BigInt(yiiOptions.balanceUnits)) error = yiiOptions.higherError;
         else if (yiiOptions.zerogas != 1 && Number($("#sendform-balance_gas").val()) <= 0) error = yiiOptions.nogasError;
 
         if (error !== null) {
             $('#error-summary').show().text(error);
             return;
         }
+        $('.balance-after-send').text(balanceAfter(amount));
         gasLimit();
         bootstrap.Modal.getOrCreateInstance(document.getElementById('sellOrder')).show();
 	});
+
+    // importo scritto dall'utente in unità minime del token (già controllato: numero positivo, decimali ammessi)
+    function amountUnits(amount) {
+        return ethers.parseUnits(String(amount).trim(), Number(yiiOptions.poaDecimals));
+    }
+
+    // saldo dopo l'invio, nel formato dei numeri della lingua dell'app
+    function balanceAfter(amount) {
+        var decimals = Number(yiiOptions.poaDecimals);
+        var after = ethers.formatUnits(BigInt(yiiOptions.balanceUnits) - amountUnits(amount), decimals);
+        return new Intl.NumberFormat(yiiOptions.locale.replace('_', '-'), {minimumFractionDigits: 0, maximumFractionDigits: decimals}).format(Number(after));
+    }
 
 
     gasLimit = function () {
@@ -114,15 +129,11 @@ $wallet_send = <<<JS
                 'amount' : $("#sendform-amount").val(),
             },
             dataType: "json",
-            beforeSend: function(){
-                $('#amount-to-send-gas').html(yiiOptions.spinner);
-            },
+            // stima del gas come controllo prima della conferma: il costo non si mostra (rete zerogas, gas ricaricato)
             success:function(data){
                 if (data.success){
-                    $('#amount-to-send-gas').text(data.gasLimit);
                     $('.js-confirm-submit').removeClass('disabled');
                 } else if (yiiOptions.zerogas != 1) {
-                    $('#amount-to-send-gas').text('');
                     $('#error-summary').show().text(yiiOptions.enoughgasError);
                     bootstrap.Modal.getOrCreateInstance(document.getElementById('sellOrder')).hide();
                 }
