@@ -28,7 +28,7 @@ $wallet_restore = <<<JS
 
     var wizardForm = document.querySelector('#wizard-form');
     var submitButton = document.querySelector('.seed-submit');
-    var seedField = document.querySelector('#wizardwalletform-seed');
+    var seedField = document.querySelector('#restore-seed');
 
     // evita di copiare e incollare il seed
     $('.no-copypaste').bind('copy paste cut drag drop', function (e) {
@@ -58,7 +58,7 @@ $wallet_restore = <<<JS
   		event.preventDefault();
   		event.stopPropagation();
 
-  		seed = $.trim($('#wizardwalletform-seed').val()).toLowerCase();
+		seed = $.trim($('#restore-seed').val()).toLowerCase();
   		if (WordCount(seed) != 12 || !(isSeedValid(seed)) ){
   			$('#seed-error').show().text(yiiOptions.invalidSeedMEssage);
   			return;
