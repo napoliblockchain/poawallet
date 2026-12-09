@@ -37,7 +37,7 @@ const context = {
 vm.runInNewContext(source, context, { filename });
 if (wallet) {
   check(context.STATIC_FILES.includes('offline.html') && context.STATIC_FILES.includes('brand/icon.svg'), 'wallet precaches both offline page and current icon');
-  check(context.CACHE_STATIC_NAME === 'poawallet-static-026' && context.CACHE_DYNAMIC_NAME === 'poawallet-dynamic-026', 'wallet cache version invalidates the previous offline page');
+  check(context.CACHE_STATIC_NAME === 'poawallet-static-027' && context.CACHE_DYNAMIC_NAME === 'poawallet-dynamic-027', 'wallet cache version invalidates the previous offline page');
 } else {
   check(Array.isArray(precache), 'generated Workbox manifest exists');
   for (const entry of precache) {
