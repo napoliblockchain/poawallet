@@ -15,6 +15,7 @@ use yii\filters\VerbFilter;
 use app\components\WebApp;
 use app\components\ChainConfig;
 use app\components\Erc20;
+use app\components\NotificationService;
 use yii\filters\AccessControl;
 
 /**
@@ -39,9 +40,10 @@ class TransactionsController extends Controller
                 ],
             ],
             'verbs' => [
-                'class' => VerbFilter::className(),
+                'class' => VerbFilter::class,
                 'actions' => [
                     'delete' => ['POST'],
+                    'get-transaction-details' => ['POST'],
                 ],
             ],
         ];
@@ -109,10 +111,9 @@ class TransactionsController extends Controller
     }
 
     /**
-     * Displays a single Transactions model.
-     * @param integer $id
-     * @return mixed
-     * @throws NotFoundHttpException if the model cannot be found
+     * "Verifica stato" del dettaglio: rilegge la ricevuta sulla chain per una transazione dell'utente ancora aperta.
+     * Stato finale con aggiornamento atomico, come send/validate-transaction e l'indicizzatore wallet-realtime:
+     * chi chiude la transazione notifica mittente e destinatario (una sola volta); fallita = "failed", nessuna notifica.
      */
     public function actionGetTransactionDetails($txhash)
     {
@@ -128,18 +129,27 @@ class TransactionsController extends Controller
         if ($transaction === null) throw new NotFoundHttpException(Yii::t('app', 'The requested page does not exist.'));
 
         $receipt = (new Erc20(Yii::$app->user->id))->getReceipt($txhash);
-        if (!is_object($receipt)) return ['success' => false, 'receipt' => null];
-        // importo solo dal Transfer del token TTS e solo se la transazione è riuscita
-        $amount = ($receipt->status ?? null) === '0x1'
+        if (!is_object($receipt)) return ['success' => false, 'status' => $transaction->status];
+
+        $open = ['and', ['id' => $transaction->id], ['not in', 'status', ['complete', 'failed']]];
+        $succeeded = in_array(strtolower((string) ($receipt->status ?? '')), ['0x1', '1'], true);
+        // importo solo dal Transfer del token TTS
+        $amount = $succeeded
             ? Erc20::transferAmount($receipt, ChainConfig::get()->smartContract->smart_contract_address, ChainConfig::tokenDecimals())
             : null;
-        if ($amount !== null && ($transaction->status !== 'complete' || (float) $transaction->token_received !== $amount)) {
-            $transaction->blocknumber = (string) $receipt->blockNumber;
-            $transaction->token_received = $amount;
-            $transaction->status = 'complete';
-            if (!$transaction->save()) Yii::error('Transaction receipt update not saved.', __METHOD__);
+        if (!$succeeded) {
+            Transactions::updateAll(['status' => 'failed', 'blocknumber' => (string) $receipt->blockNumber, 'token_received' => 0], $open);
+        } elseif ($amount !== null) {
+            $changed = Transactions::updateAll(['status' => 'complete', 'blocknumber' => (string) $receipt->blockNumber, 'token_received' => $amount], $open);
+            $transaction->refresh();
+            if ($changed === 1) {
+                NotificationService::transferCompleted($transaction, ChainConfig::tokenSymbol());
+            } elseif ($transaction->status === 'complete' && (float) $transaction->token_received !== $amount) {
+                Transactions::updateAll(['token_received' => $amount], ['id' => $transaction->id]);
+            }
         }
-        return ['success' => $amount !== null, 'receipt' => $receipt];
+        $transaction->refresh();
+        return ['success' => $amount !== null, 'status' => $transaction->status];
     }
 
     /**

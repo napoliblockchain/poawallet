@@ -19,7 +19,9 @@
 return [
     'Are you sure you want to delete selected items?' => 'Vuoi eliminare gli elementi selezionati?',
     'Cancel' => 'Annulla',
+    'Check status' => 'Verifica stato',
     'Expired' => 'Scaduta',
+    'Memo' => 'Memo',
     'Not completed' => 'Non completata',
     'Notifications not deleted. Please try again.' => 'Notifiche non eliminate. Riprova.',
     'Pending' => 'In attesa',

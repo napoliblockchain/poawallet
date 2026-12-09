@@ -132,8 +132,11 @@ check(strpos($messagesView, 'registerJs') === false && strpos($messagesView, 'co
 check(strpos($messagesView, "'class' => 'wallet-tx-check'") !== false && strpos($messagesView, 'w-1') === false,
     'Messages page: selection checkbox column wide enough to be clicked');
 $send = file_get_contents($root . '/controllers/SendController.php');
-check(strpos($send, 'You sent a new transaction.') === false && substr_count($send, 'NotificationService::notify(') === 2,
-    'Send: no notification at submission, only sender and receiver on completion');
+check(strpos($send, 'You sent a new transaction.') === false && strpos($send, 'NotificationService::notify(') === false
+    && substr_count($send, 'NotificationService::transferCompleted(') === 1, 'Send: no notification at submission, only sender and receiver on completion');
+$transactionsController = file_get_contents($root . '/controllers/TransactionsController.php');
+check(substr_count($transactionsController, 'NotificationService::transferCompleted(') === 1 && strpos($transactionsController, 'if ($changed === 1)') !== false,
+    'Manual status check notifies only when it closes the transaction');
 $messagesJs = file_get_contents($root . '/web/bundles/messages/messages.js');
 check(strpos($messagesJs, 'yiiGridView(') === false && strpos($messagesJs, "input[name='id[]']:checked") !== false,
     'Messages delete reads checked rows directly, not through yiiGridView (initialised later)');

@@ -1,13 +1,15 @@
 <?php
 
+use app\assets\TransactionViewAsset;
 use app\components\WebApp;
 use yii\helpers\Html;
+use yii\helpers\Url;
 
 /* @var $this yii\web\View */
 /* @var $model app\models\Transactions */
 
 $this->title = Yii::t('app', 'Transaction details');
-include('view_js.php');
+TransactionViewAsset::register($this);
 
 // explorer della chain configurata (SIP-032), vuoto in sviluppo
 $explorer = rtrim((string) app\components\Settings::poa()->blockchain->url_block_explorer, '/');
@@ -16,15 +18,19 @@ $explorerLink = static function (string $text, string $path) use ($explorer): st
     if ($text === '' || !preg_match('~^https?://~i', $explorer)) return Html::encode($text);
     return Html::a(Html::encode($text), $explorer . $path, ['target' => '_blank', 'rel' => 'noopener', 'class' => 'wallet-address']);
 };
-$pending = $model->status == 'new' && $model->txhash != '';
-$status = $pending ? Yii::t('app', 'Pending...') : $model->status;
+// in attesa: inviata sulla chain ma non ancora chiusa (né dalla pagina di invio né dall'indicizzatore)
+$pending = in_array($model->status, ['new', 'pending'], true) && $model->txhash != '';
 ?>
 <div class="card">
     <div class="card-header">
         <h2 class="card-title"><?= Html::encode($this->title) ?></h2>
         <div class="card-actions">
-            <button type="button" class="btn btn-sm <?= $model->status == 'complete' ? 'btn-success' : 'btn-warning' ?> trans-get text-capitalize" id="trans-get-<?= (int) $model->id ?>"
-                title="<?= Html::encode(Yii::t('app', 'Refresh status')) ?>"><i class="fas fa-sync-alt me-1" aria-hidden="true"></i><?= Html::encode($status) ?></button>
+            <?php if ($pending): ?>
+                <?= WebApp::statusBadge('pending', 'me-2') ?>
+                <button type="button" class="btn btn-sm btn-outline-warning trans-get" data-trans-check="<?= Html::encode(Url::to(['transactions/get-transaction-details', 'txhash' => $model->txhash])) ?>"><i class="fas fa-sync-alt me-1" aria-hidden="true"></i><?= Html::encode(Yii::t('app', 'Check status')) ?></button>
+            <?php else: ?>
+                <?= WebApp::statusBadge((string) $model->status) ?>
+            <?php endif ?>
         </div>
     </div>
     <div class="card-body">
@@ -42,7 +48,7 @@ $status = $pending ? Yii::t('app', 'Pending...') : $model->status;
             <dt class="col-sm-3"><?= Html::encode($model->getAttributeLabel('blocknumber')) ?></dt>
             <dd class="col-sm-9"><?= $model->blocknumber ? $explorerLink((string) hexdec((string) $model->blocknumber), '/block/' . hexdec((string) $model->blocknumber)) : '&ndash;' ?></dd>
             <?php if ((string) $model->message !== ''): ?>
-                <dt class="col-sm-3"><?= Html::encode(Yii::t('app', 'memo')) ?></dt>
+                <dt class="col-sm-3"><?= Html::encode(Yii::t('app', 'Memo')) ?></dt>
                 <dd class="col-sm-9 text-break"><?= Html::encode($model->message) ?></dd>
             <?php endif ?>
             <dt class="col-sm-3"><?= Html::encode(Yii::t('app', 'Transaction ID')) ?></dt>

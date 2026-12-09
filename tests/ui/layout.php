@@ -130,11 +130,16 @@ $db->createCommand()->insert('transactions', ['id_user' => $userId, 'type' => 't
     'from_address' => '0x' . str_repeat('ab', 20), 'to_address' => $tts['holder'], 'blocknumber' => '0x10', 'txhash' => '0x' . str_repeat('cd', 32), 'message' => $evil])->execute();
 $txId = (int) $db->getLastInsertID();
 // dettagli dalla ricevuta: hash validato, solo transazioni dell'utente, nessun aggiornamento senza Transfer del token
-$details = static function (string $hash) use ($app) {
+// solo POST: CSRF verificato dal framework, qui spento per chiamare l'azione direttamente
+$details = static function (string $hash, string $method = 'POST') use ($app) {
     $app->response->clear();
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $app->request->enableCsrfValidation = false;
     try { return $app->runAction('transactions/get-transaction-details', ['txhash' => $hash]); } catch (Throwable $e) { return get_class($e); }
+    finally { $_SERVER['REQUEST_METHOD'] = 'GET'; $app->request->enableCsrfValidation = true; }
 };
-check($details('0x' . str_repeat('cd', 32)) === ['success' => false, 'receipt' => null]
+check($details('0x' . str_repeat('cd', 32), 'GET') === yii\web\MethodNotAllowedHttpException::class, 'Transaction details: status check is POST only');
+check($details('0x' . str_repeat('cd', 32)) === ['success' => false, 'status' => 'complete']
     && $db->createCommand('SELECT status FROM transactions WHERE id=:id', [':id' => $txId])->queryScalar() === 'complete', 'Transaction details: own transaction not on chain, nothing changed');
 check($details('0x12') === yii\web\BadRequestHttpException::class && $details('0x' . str_repeat('ef', 32)) === yii\web\NotFoundHttpException::class,
     'Transaction details: malformed hash 400, unknown or foreign transaction 404');
@@ -159,8 +164,13 @@ check(str_contains($receive, '<svg') && !str_contains($receive, '<desc>') && str
 $list = $render('transactions/index');
 check(str_contains($list, 'table-96') && str_contains($list, 'wallet-tx') && !str_contains($list, $evil), 'Transactions: list with encoded rows');
 $detail = $render('transactions/view', ['id' => app\components\WebApp::encrypt($txId)]);
-check(str_contains($detail, 'trans-get') && str_contains($detail, '12.34') && !str_contains($detail, $evil) && str_contains($detail, htmlspecialchars($evil, ENT_QUOTES)),
-    'Transaction detail: amount, refresh button, encoded memo');
+check(!str_contains($detail, 'data-trans-check') && str_contains($detail, '<span class="badge bg-success-lt">Complete</span>') && str_contains($detail, '12.34')
+    && !str_contains($detail, $evil) && str_contains($detail, htmlspecialchars($evil, ENT_QUOTES)) && str_contains($detail, '/bundles/transactions/view.js'),
+    'Transaction detail: completed shows a status badge, no check button; amount, encoded memo');
+$db->createCommand()->update('transactions', ['status' => 'new'], ['id' => $txId])->execute();
+$detail = $render('transactions/view', ['id' => app\components\WebApp::encrypt($txId)]);
+check(str_contains($detail, 'data-trans-check="/transactions/get-transaction-details?txhash=0x' . str_repeat('cd', 32) . '"') && str_contains($detail, '>Pending</span>')
+    && !str_contains($detail, 'onclick'), 'Transaction detail: pending shows the check button, bound by the bundle');
 $db->createCommand()->delete('transactions', ['id' => $txId])->execute();
 
 // --- pagina di accesso comune alle app Napay: catena animata, marchio, supporter
