@@ -77,12 +77,71 @@ $data = invokeNotificationAction('notify');
 check($data['userId'] === 1 && $data['countedUnread'] === 2, 'Notify uses session identity');
 check(strpos($data['htmlContent'], '<script>') === false, 'Description HTML is escaped');
 check((int)$db->createCommand('SELECT SUM(alreadyread) FROM mp_notifications_readers')->queryScalar() === 0, 'Receive does not mark read');
+// pannello: stesse righe dell'elenco messaggi, nessun gestore inline, link interno
+check(strpos($data['htmlTitle'] . $data['htmlContent'], 'onclick') === false, 'Panel has no inline handlers');
+check(strpos($data['htmlContent'], 'data-notify-id="1"') !== false && strpos($data['htmlContent'], 'class="wallet-tx wallet-notify-unread"') !== false,
+    'Panel rows use the shared row with unread marker');
+check(strpos($data['htmlContent'], 'href="/index.php?r=messages/index"') !== false, 'Old index.php link made absolute');
+check(strpos($data['htmlTitle'], 'data-notify-read-all') !== false, 'Mark all shown with unread messages');
+check(strpos($data['htmlContent'], 'href="' . yii\helpers\Html::encode(yii\helpers\Url::to(['/messages/index'])) . '"') !== false, 'Manage notifications link present');
+foreach ([
+    '/transactions/index' => '/transactions/index',
+    'index.php?r=transactions/view&id=x' => '/index.php?r=transactions/view&id=x',
+    'https://old-host.example/transactions/view?id=x' => '/transactions/view?id=x',
+    '//evil.example/x' => '#',
+    '/\\evil.example/x' => '#',
+    'javascript:alert(1)' => '#',
+    '' => '#',
+] as $stored => $expected) {
+    check(app\components\WebApp::notificationUrl($stored) === $expected, 'Notification link ' . $stored);
+}
 invokeNotificationAction('update-single-news', 'POST', ['id_notification' => 1]);
 check((int)$db->createCommand('SELECT alreadyread FROM mp_notifications_readers WHERE id=1')->queryScalar() === 1, 'Owned notification marked read');
 check((int)$db->createCommand('SELECT alreadyread FROM mp_notifications_readers WHERE id=2')->queryScalar() === 0, 'Other reader of same notification unchanged');
 invokeNotificationAction('update-all-news', 'POST');
 check((int)$db->createCommand('SELECT alreadyread FROM mp_notifications_readers WHERE id=4')->queryScalar() === 1, 'Mark all updates owned records');
 check((int)$db->createCommand('SELECT SUM(alreadyread) FROM mp_notifications_readers WHERE id_user <> 1')->queryScalar() === 0, 'Other users unchanged, including id 11');
+$read = invokeNotificationAction('notify');
+check($read['countedUnread'] === 0 && strpos($read['htmlTitle'], 'data-notify-read-all') === false
+    && strpos($read['htmlContent'], 'wallet-notify-unread') === false, 'All read: no mark-all button, no unread marker');
+
+// elenco messaggi: eliminazione solo POST + CSRF, selezione validata, risposta JSON
+function invokeMessagesDelete($params, $method = 'POST', $csrf = true) {
+    $request = Yii::$app->request;
+    $request->verb = $method;
+    $request->setBodyParams($params);
+    $request->headers->remove('X-CSRF-Token');
+    if ($csrf) $request->headers->set('X-CSRF-Token', $request->getCsrfToken());
+    Yii::$app->set('response', new yii\web\Response());
+    $controller = new app\controllers\MessagesController('messages', Yii::$app);
+    Yii::$app->controller = $controller;
+    return $controller->runAction('delete');
+}
+expectHttp(405, function () { invokeMessagesDelete(['keys' => ['4']], 'GET'); });
+expectHttp(400, function () { invokeMessagesDelete(['keys' => ['4']], 'POST', false); });
+foreach ([[], ['keys' => '4'], ['keys' => []], ['keys' => ['-1']], ['keys' => ['4abc']], ['keys' => [['4']]], ['keys' => array_fill(0, 101, '4')]] as $bad) {
+    expectHttp(400, function () use ($bad) { invokeMessagesDelete($bad); });
+}
+check((int)$db->createCommand('SELECT COUNT(*) FROM mp_notifications_readers')->queryScalar() === 4, 'Rejected deletes change nothing');
+check(invokeMessagesDelete(['keys' => ['4', '2']]) === ['success' => true, 'deleted' => 1], 'Delete removes only own rows');
+check((int)$db->createCommand('SELECT COUNT(*) FROM mp_notifications_readers WHERE id IN (2, 4)')->queryScalar() === 1, 'Other user row kept');
+check(!method_exists(app\controllers\MessagesController::class, 'actionView'), 'messages/view without a view removed');
+$messagesView = file_get_contents($root . '/views/messages/index.php');
+check(strpos($messagesView, 'registerJs') === false && strpos($messagesView, 'confirm(') === false
+    && strpos($messagesView, 'id="messagesDeleteModal"') !== false, 'Messages page: no inline script or browser dialog, delete modal');
+check(strpos($messagesView, "'class' => 'wallet-tx-check'") !== false && strpos($messagesView, 'w-1') === false,
+    'Messages page: selection checkbox column wide enough to be clicked');
+$send = file_get_contents($root . '/controllers/SendController.php');
+check(strpos($send, 'You sent a new transaction.') === false && strpos($send, 'NotificationService::notify(') === false
+    && substr_count($send, 'NotificationService::transferCompleted(') === 1, 'Send: no notification at submission, only sender and receiver on completion');
+$transactionsController = file_get_contents($root . '/controllers/TransactionsController.php');
+check(substr_count($transactionsController, 'NotificationService::transferCompleted(') === 1 && strpos($transactionsController, 'if ($changed === 1)') !== false,
+    'Manual status check notifies only when it closes the transaction');
+$messagesJs = file_get_contents($root . '/web/bundles/messages/messages.js');
+check(strpos($messagesJs, 'yiiGridView(') === false && strpos($messagesJs, "input[name='id[]']:checked") !== false,
+    'Messages delete reads checked rows directly, not through yiiGridView (initialised later)');
+$worker = file_get_contents($root . '/web/js/notifications-MainWorker.js');
+check(strpos($worker, '[data-notify-id]') !== false && strpos($worker, '[data-notify-read-all]') !== false, 'Panel actions bound by data attributes');
 function invokePushAction($body, $method = 'POST', $csrf = true) {
     $request = Yii::$app->request;
     $request->verb = $method;

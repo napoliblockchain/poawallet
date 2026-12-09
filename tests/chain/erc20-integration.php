@@ -173,6 +173,22 @@ $res = $send(app\components\WebApp::encryptForUser($password, $userId), 'napay:'
 $saved = app\models\Transactions::findOne(app\components\WebApp::decrypt($res['id']));
 check(waitReceipt($saved->txhash, $erc20)->status === '0x1' && str_ends_with(rpc('eth_getTransactionByHash', [$saved->txhash])['input'], $controllerReference)
     && $saved->message === 'napay:' . $controllerReference, 'send/generate-transaction: Napay QR memo appended as payment reference');
+// --- "Verifica stato" del dettaglio: chiude la transazione ancora aperta e notifica una sola volta ---
+// l'invio non crea notifiche; destinatario senza wallet qui: solo il mittente
+$sentNotes = static fn() => (int) $db->createCommand("SELECT COUNT(*) FROM mp_notifications_readers r JOIN mp_notifications n ON n.id = r.id_notification
+    WHERE r.id_user = :u AND n.description LIKE 'A transaction you sent of %'", [':u' => $userId])->queryScalar();
+check($saved->status === 'new' && $sentNotes() === 0, 'send/generate-transaction: no notification at submission');
+$check = function (string $hash) use ($app) {
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $app->request->enableCsrfValidation = false;
+    $app->response->clear();
+    try { return $app->runAction('transactions/get-transaction-details', ['txhash' => $hash]); }
+    finally { $_SERVER['REQUEST_METHOD'] = 'GET'; $app->request->enableCsrfValidation = true; }
+};
+check($check($saved->txhash) === ['success' => true, 'status' => 'complete'] && $sentNotes() === 1, 'Status check closes the open transaction and notifies the sender once');
+$saved->refresh();
+check((float) $saved->token_received === 1.0 && hexdec((string) $saved->blocknumber) > 0, 'Status check: amount and block from the receipt');
+check($check($saved->txhash) === ['success' => true, 'status' => 'complete'] && $sentNotes() === 1, 'Status check again: no second notification');
 $db->createCommand()->delete('mp_notifications_readers', ['id_user' => $userId])->execute();
 $db->createCommand()->delete('transactions', ['id_user' => $userId])->execute();
 

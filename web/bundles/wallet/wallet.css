@@ -73,6 +73,9 @@
 .search-form { display: none; position: fixed; inset: 0; z-index: 1050; background: rgba(24, 36, 51, .45); }
 .search-form .wallet-notifications { max-width: 32rem; margin: 4.5rem auto 0; max-height: calc(100vh - 6rem); overflow-y: auto; }
 .search-form .notification-list > li { padding: .75rem 1rem; border-bottom: 1px solid var(--tblr-border-color, #e6e7e9); }
+.search-form .notification-list > li.notify-row { padding: 0; }
+.search-form .notification-list > li:last-child { border-bottom: 0; }
+.wallet-notify-unread { background: rgba(154, 114, 0, .06); }
 
 /* Avviso fisso: nuova versione dell'app */
 #snackbar {
@@ -117,6 +120,8 @@
 .wallet-tx-table { table-layout: fixed; width: 100%; }
 .wallet-tx-table td { padding: 0; border: 0; width: 100%; overflow: hidden; }
 .wallet-tx-table tr + tr .wallet-tx { border-top: 1px solid var(--tblr-border-color, #e6e7e9); }
+.wallet-tx-table td.wallet-tx-check { width: 2.75rem; padding-left: 1rem; vertical-align: middle; }
+.wallet-tx-table tr + tr td.wallet-tx-check { border-top: 1px solid var(--tblr-border-color, #e6e7e9); }
 .wallet-tx { display: flex; align-items: center; gap: .85rem; padding: .85rem 1rem; color: inherit; text-decoration: none; }
 .wallet-tx:hover { background: rgba(154, 114, 0, .05); color: inherit; text-decoration: none; }
 .wallet-tx-icon { flex: 0 0 auto; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 50%; }

@@ -220,17 +220,8 @@ class SendController extends Controller
 			throw new HttpException(404,print_r($tokens->errors));
 		}
 
-		// notifica per chi ha inviato (from_address)
-		$notification = [
-			'type' => 'token',
-			'id_user' => $id_user,
-			'status' => 'new',
-			'description' => Yii::t('app','You sent a new transaction.'),
-			'url' => Url::to(["/transactions/view",'id'=>WebApp::encrypt($tokens->id)]),
-			'timestamp' => time(),
-			'price' => $tokens->token_price,
-		];
-		NotificationService::notify($notification);
+		// nessuna notifica all'invio: mittente e destinatario la ricevono solo a transazione completata
+		// (actionValidateTransaction o indicizzatore wallet-realtime)
 
 		//adesso posso uscire CON IL JSON DA REGISTRARE NEL SW.
 		$data = [
@@ -300,34 +291,7 @@ class SendController extends Controller
 			$settings = Settings::poa($tokens->id_user);
 		}
 		if ($receipt !== null && $changed === 1 && $tokens->status === 'complete') {
-			// notifica per chi ha inviato (from_address)
-			$id_user_from = MPWallets::find()->userIdFromAddress($tokens->from_address);
-			$notification = [
-				'type' => 'token',
-				'id_user' => $id_user_from,
-				'status' => 'complete',
-				'description' => Yii::t('app','A transaction you sent of {amount} {symbol} has been completed.',[
-					'amount' => $tokens->token_price,
-					'symbol' => $settings->smartContract->symbol,
-				]),
-				'url' => Url::to(['/transactions/view','id'=>WebApp::encrypt($tokens->id)],true),
-				'timestamp' => time(),
-				'price' => $tokens->token_price,
-			];
-			$pushOptions = NotificationService::notify($notification);
-
-			// notifica per chi riceve (to_address)
-			$id_user_to = MPWallets::find()->userIdFromAddress($tokens->to_address);
-
-			// fix
-			if (null !== $id_user_to){
-				$notification['id_user'] = $id_user_to;
-				$notification['description'] = Yii::t('app','You received a new transaction of {amount} {symbol}.',[
-					'amount' => $tokens->token_price,
-					'symbol' => $settings->smartContract->symbol,
-				]);
-				NotificationService::notify($notification);
-			}
+			$pushOptions = NotificationService::transferCompleted($tokens, $settings->smartContract->symbol);
 		}
 		if ($receipt !== null) {
 			//adesso posso uscire CON IL JSON DA REGISTRARE NEL SW.
