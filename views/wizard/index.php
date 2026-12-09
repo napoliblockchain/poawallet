@@ -10,7 +10,6 @@ use yii\web\View;
 $this->title = Yii::t('app', 'New wallet');
 
 $form = WalletForm::begin(['id' => 'wizard-form']);
-echo Html::activeHiddenInput($formModel, 'seed');
 echo Html::activeHiddenInput($formModel, 'address');
 WalletForm::end();
 

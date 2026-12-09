@@ -14,7 +14,7 @@ use yii\validators\Validator;
  */
 class WizardWalletForm extends Model
 {
-    public $seed;
+    /** Public address only: the seed never leaves the browser in this form (SIP-045 step A). */
     public $address;
 
 
@@ -24,8 +24,8 @@ class WizardWalletForm extends Model
     public function rules()
     {
         return [
-            [['seed'], 'required'],
-            [['seed'], 'string', 'max' => 500],
+            [['address'], 'required'],
+            [['address'], 'match', 'pattern' => '/^0x[0-9a-fA-F]{40}$/D'],
 
         ];
     }
@@ -36,7 +36,7 @@ class WizardWalletForm extends Model
 	public function attributeLabels()
 	{
 		return [
-			'seed'=>Yii::t('app','Seed'),
+			'address'=>Yii::t('app','Address'),
 		];
 	}
 
