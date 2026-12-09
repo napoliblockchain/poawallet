@@ -13,15 +13,19 @@ $(function () {
     var confirmButton = modalEl.querySelector("[data-messages-delete-confirm]");
     var error = modalEl.querySelector("[data-messages-delete-error]");
 
+    // righe spuntate lette dal DOM (data-key della riga): non dipende dall'avvio di yiiGridView,
+    // che con i file a fine pagina parte dopo questo script
     function selectedKeys() {
-        return $("#notifications-form").yiiGridView("getSelectedRows");
+        return $("#notifications-form input[name='id[]']:checked").map(function () {
+            return String($(this).closest("tr").data("key"));
+        }).get();
     }
 
     function refreshButton() {
         button.disabled = selectedKeys().length === 0;
     }
 
-    $(document).on("change", "#notifications-form input[type=checkbox]", refreshButton);
+    $(document).on("change", "#notifications-form input[name='id[]']", refreshButton);
     refreshButton();
 
     button.addEventListener("click", function () {

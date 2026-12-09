@@ -134,6 +134,9 @@ check(strpos($messagesView, "'class' => 'wallet-tx-check'") !== false && strpos(
 $send = file_get_contents($root . '/controllers/SendController.php');
 check(strpos($send, 'You sent a new transaction.') === false && substr_count($send, 'NotificationService::notify(') === 2,
     'Send: no notification at submission, only sender and receiver on completion');
+$messagesJs = file_get_contents($root . '/web/bundles/messages/messages.js');
+check(strpos($messagesJs, 'yiiGridView(') === false && strpos($messagesJs, "input[name='id[]']:checked") !== false,
+    'Messages delete reads checked rows directly, not through yiiGridView (initialised later)');
 $worker = file_get_contents($root . '/web/js/notifications-MainWorker.js');
 check(strpos($worker, '[data-notify-id]') !== false && strpos($worker, '[data-notify-read-all]') !== false, 'Panel actions bound by data attributes');
 function invokePushAction($body, $method = 'POST', $csrf = true) {
