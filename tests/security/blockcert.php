@@ -1,5 +1,5 @@
 <?php
-// SIP-047 passi W1 e W2: accesso a BlockCert e certificazione dal server del wallet. Configurazione, client (credenziale, errori, sessione)
+// SIP-047 passi W1-W3: accesso a BlockCert, certificazione, stato e nuovi tentativi dal server del wallet. Configurazione, client (credenziale, errori, sessione)
 // e azioni reali di CertifyController con un BlockCert finto (MockTransport). SQLite in memoria, cache array.
 define('YII_DEBUG', false);
 define('YII_ENABLE_ERROR_HANDLER', false);
@@ -409,6 +409,53 @@ expectHttp(405, fn() => call('request', [], 'GET'), 'request: POST only');
 expectHttp(405, fn() => call('submit', [], 'GET'), 'submit: POST only');
 expectHttp(400, fn() => call('request', ['title' => 'V', 'hash' => $HASH], 'POST', false), 'request: CSRF token required');
 expectHttp(400, fn() => call('submit', ['id' => str_repeat('a', 32)], 'POST', false), 'submit: CSRF token required');
+// === passo W3: stato e nuovi tentativi sull'ultima certificazione ===
+$client = new BlockCertClient(BlockCertConfig::get(), $transport);
+$transport->flushRequests();
+$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'pending_confirmation']));
+check($client->check($session, 41) === 'pending_confirmation', 'Client: request status from BlockCert');
+$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'hacked']));
+check($reason(fn() => $client->check($session, 41)) === BlockCertException::UNAVAILABLE, 'Client: unknown status -> unavailable');
+check(str_ends_with($transport->flushRequests()[0]->getFullUrl(), '/certifications/41/check'), 'Client: POST /certifications/41/check');
+$last = Certification::find()->where(['id_user' => 7])->orderBy(['id' => SORT_DESC])->one();
+check($last->tx_hash === $TXHASH2 && $last->status === Certification::STATUS_SENT, 'W3 fixture: last certification of the user is the one BlockCert missed');
+$older = Certification::findOne(['tx_hash' => $TXHASH]);
+expectHttp(400, fn() => call('retry', ['id' => $older->id]), 'retry: only the last certification of the user');
+expectHttp(400, fn() => call('check', ['id' => $last->id]), 'check: refused while the hash is not recorded in BlockCert');
+foreach (['0', '-1', 'x', ''] as $bad) {
+    expectHttp(400, fn() => call('retry', ['id' => $bad]), 'retry: refused id ' . json_encode($bad));
+}
+asUser(8);
+expectHttp(400, fn() => call('retry', ['id' => $last->id]), "retry: another user's certification refused");
+asUser(7);
+BlockCertSession::clear(7);
+check(call('retry', ['id' => $last->id]) === ['success' => false, 'login' => true] && $transport->flushRequests() === [], 'retry: without a BlockCert session the browser is asked to sign in');
+BlockCertSession::store(7, $ADDRESS, $session);
+$transport->appendResponse(fake(409, ['ok' => false, 'error' => 'x']));
+$conflict = call('retry', ['id' => $last->id]);
+check($conflict['success'] === false && Yii::$app->response->statusCode === 409 && str_contains($conflict['error'], "un'altra transazione")
+    && Certification::findOne($last->id)->status === Certification::STATUS_SENT, 'retry: BlockCert holds another transaction, reported, row unchanged');
+$transport->flushRequests();
+$transport->appendResponse(fake(200, ['ok' => true]));
+check(call('retry', ['id' => $last->id]) === ['success' => true] && Certification::findOne($last->id)->status === Certification::STATUS_REGISTERED,
+    'retry: same hash recorded again in BlockCert, row registered');
+$sent = $transport->flushRequests()[0];
+check(str_ends_with($sent->getFullUrl(), '/certifications/41/submit') && $sent->getData() === ['txHash' => $TXHASH2], 'retry: the saved tx hash, for the saved request');
+expectHttp(400, fn() => call('retry', ['id' => $last->id]), 'retry: nothing left to record once registered');
+$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'confirmed']));
+check(call('check', ['id' => $last->id]) === ['success' => true, 'status' => 'confirmed', 'label' => 'Certificato'], 'check: confirmed, translated label');
+$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'failed']));
+check(call('check', ['id' => $last->id])['label'] === 'Non certificato: la transazione non è riuscita', 'check: failed, translated label');
+$transport->appendResponse(fake(401, ['ok' => false]));
+check(call('check', ['id' => $last->id]) === ['success' => false, 'login' => true] && BlockCertSession::get(7, $ADDRESS) === null, 'check: BlockCert session expired, sign in again');
+BlockCertSession::store(7, $ADDRESS, $session);
+$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'hacked']));
+check(call('check', ['id' => $last->id])['success'] === false && Yii::$app->response->statusCode === 502, 'check: unknown status not shown (502)');
+expectHttp(405, fn() => call('retry', [], 'GET'), 'retry: POST only');
+expectHttp(405, fn() => call('check', [], 'GET'), 'check: POST only');
+expectHttp(400, fn() => call('retry', ['id' => $last->id], 'POST', false), 'retry: CSRF token required');
+expectHttp(400, fn() => call('check', ['id' => $last->id], 'POST', false), 'check: CSRF token required');
+
 setEnv([]);
 expectHttp(404, fn() => call('request', ['title' => 'V', 'hash' => $HASH]), 'request: certification not configured (404)');
 setEnv($validEnv);
