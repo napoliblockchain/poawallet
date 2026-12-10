@@ -594,4 +594,11 @@ bisogna effettuare il login da ciascuno, effettuare l\'abilitazione ed assicurar
     'PIN' => 'PIN',
     'Show Master Seed' => 'Mostra il Master Seed',
     'Save app to Home' => 'Salva l\'app nella Home',
+    // SIP-047: certificazione con BlockCert
+    'The sign-in request expired. Please try again.' => 'La richiesta di accesso è scaduta. Riprova.',
+    'BlockCert did not accept the request. Please try again.' => 'BlockCert non ha accettato la richiesta. Riprova.',
+    'BlockCert is not reachable. Please try again later.' => 'BlockCert non è raggiungibile. Riprova più tardi.',
+    'Too many attempts. Please wait a minute and try again.' => 'Troppi tentativi. Attendi un minuto e riprova.',
+    'Page not found.' => 'Pagina non trovata.',
+    'Wallet not found.' => 'Wallet non trovato.',
 ];

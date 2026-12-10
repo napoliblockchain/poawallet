@@ -11,10 +11,10 @@ php_test() {
         -v "$root/config:/var/www/config:ro" -v "$root/components:/var/www/components:ro" \
         -v "$root/controllers:/var/www/controllers:ro" -v "$root/models:/var/www/models:ro" \
         -v "$root/views:/var/www/views:ro" -v "$root/tests:/var/www/tests:ro" -v "$root/web:/var/www/web:ro" \
-        -v "$root/assets:/var/www/assets:ro" \
+        -v "$root/assets:/var/www/assets:ro" -v "$root/messages:/var/www/messages:ro" \
         --entrypoint php "$image" "/var/www/tests/security/$1.php" "${2:-prod}"
 }
-for test in logging-privacy error-handler wallet-secrets wallet-forms ownership access-control notifications sip045-signing; do
+for test in logging-privacy error-handler wallet-secrets wallet-forms ownership access-control notifications sip045-signing blockcert; do
     php_test "$test"
 done
 php_test logging-privacy dev
@@ -45,7 +45,9 @@ docker run --rm --pull=never --network none --read-only --cap-drop ALL --securit
             views/users/manage-masterseed_js.php views/send/index.php views/send/qrcodescanner_js.php \
             views/layouts/_header.php views/layouts/wizard.php views/users/view.php \
             assets/WalletKeysAsset.php components/Erc20.php components/WalletView.php \
-            controllers/SendController.php controllers/WalletController.php; do
+            controllers/SendController.php controllers/WalletController.php controllers/CertifyController.php \
+            components/BlockCertConfig.php components/BlockCertClient.php components/BlockCertException.php \
+            components/BlockCertSession.php messages/it-IT/app.php; do
             php -l "/app/$file"
         done
     '
