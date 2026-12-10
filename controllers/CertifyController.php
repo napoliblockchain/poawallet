@@ -3,6 +3,7 @@
 namespace app\controllers;
 
 use Yii;
+use yii\data\ActiveDataProvider;
 use yii\filters\AccessControl;
 use yii\filters\VerbFilter;
 use yii\web\BadRequestHttpException;
@@ -11,6 +12,7 @@ use yii\web\ForbiddenHttpException;
 use yii\web\HttpException;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
+use yii\helpers\Url;
 
 use app\components\BlockCertClient;
 use app\components\BlockCertConfig;
@@ -34,9 +36,12 @@ use app\models\MPWallets;
  *   GET  certify/index   -> pagina "Certifica un documento" (impronta calcolata nel browser, il file non esce)
  *   POST certify/request -> richiesta in BlockCert, transazione certify controllata qui e preparata da firmare
  *   POST certify/submit  -> solo la firma: transazione ricomposta, firmatario verificato, inviata, hash a BlockCert
- * Passo W3: stato e nuovi tentativi (sull'ultima certificazione dell'utente).
+ * Passo W3: stato e nuovi tentativi.
  *   POST certify/retry   -> hash non ancora registrato in BlockCert: nuova registrazione
- *   POST certify/check   -> stato della richiesta in BlockCert (in attesa, confermata, non riuscita)
+ *   POST certify/check   -> stato della richiesta in BlockCert; confermata o non riuscita resta salvata nel wallet
+ * Passo W4: elenco e attestato.
+ *   GET  certify/list        -> "Le mie certificazioni", dalla più recente
+ *   POST certify/attestation -> dati e testi dell'attestato di una certificazione confermata (PDF fatto nel browser)
  */
 class CertifyController extends Controller
 {
@@ -53,7 +58,7 @@ class CertifyController extends Controller
 			'verbs' => [
 				'class' => VerbFilter::class,
 				'actions' => ['login-message' => ['POST'], 'login' => ['POST'], 'request' => ['POST'], 'submit' => ['POST'],
-					'retry' => ['POST'], 'check' => ['POST']],
+					'retry' => ['POST'], 'check' => ['POST'], 'attestation' => ['POST'], 'list' => ['GET']],
 			],
 		];
 	}
@@ -64,7 +69,7 @@ class CertifyController extends Controller
 
 	public function beforeAction($action)
 	{
-		if ($action->id !== 'index') {
+		if (!in_array($action->id, ['index', 'list'], true)) {
 			Yii::$app->response->format = Response::FORMAT_JSON;
 		}
 		return parent::beforeAction($action);
@@ -76,8 +81,64 @@ class CertifyController extends Controller
 		return $this->render('index', [
 			'config' => $config,
 			'chainId' => (int) ChainConfig::get()->blockchain->chain_id,
+			'options' => self::pageOptions($config),
 			'last' => self::lastCertification($userId),
+			'count' => (int) Certification::find()->where(['id_user' => $userId])->count(),
 		]);
+	}
+
+	/** certificazioni inviate dal wallet, dalla più recente */
+	public function actionList()
+	{
+		[$config, $userId] = $this->context();
+		$dataProvider = new ActiveDataProvider([
+			'query' => Certification::find()->where(['id_user' => $userId])->orderBy(['id' => SORT_DESC]),
+			'pagination' => ['pageSize' => 10],
+			'sort' => false,
+		]);
+		return $this->render('list', [
+			'config' => $config,
+			'chainId' => (int) ChainConfig::get()->blockchain->chain_id,
+			'options' => self::pageOptions($config),
+			'dataProvider' => $dataProvider,
+		]);
+	}
+
+	/** opzioni per web/bundles/certify/certify.js (indirizzi, BlockCert, testi), uguali nelle due pagine */
+	private static function pageOptions(object $config): array
+	{
+		return [
+			'unlockURL' => Url::to(['/wallet/unlock']),
+			'loginMessageURL' => Url::to(['/certify/login-message']),
+			'loginURL' => Url::to(['/certify/login']),
+			'requestURL' => Url::to(['/certify/request']),
+			'submitURL' => Url::to(['/certify/submit']),
+			'retryURL' => Url::to(['/certify/retry']),
+			'checkURL' => Url::to(['/certify/check']),
+			'attestationURL' => Url::to(['/certify/attestation']),
+			// attestato PDF costruito nel browser: modulo e librerie dal bundle, caricati solo al primo download
+			'attestationModule' => Url::to('@web/bundles/certify/attestation-pdf.js'),
+			'pdfLibModule' => Url::to('@web/bundles/certify/vendor/pdf-lib.esm.min.js'),
+			'qrModule' => Url::to('@web/bundles/certify/vendor/uqr.js'),
+			'attestationLogo' => Url::to('@web/bundles/certify/blockcert-icon-96.png'),
+			'domain' => $config->domain,
+			'origin' => $config->origin,
+			'registry' => $config->registry,
+			'chainId' => (string) ChainConfig::get()->blockchain->chain_id,
+			'messages' => [
+				'wrongPin' => Yii::t('app', 'PIN is wrong!'),
+				'tooManyAttempts' => Yii::t('app', 'Too many wrong PINs: the wallet is locked for 24 hours.'),
+				'walletNotFound' => Yii::t('app', 'The wallet keys are not on this device. Restore the wallet from your seed.'),
+				'signInMismatch' => Yii::t('app', 'The BlockCert sign-in request does not match this wallet: nothing was signed.'),
+				'mismatch' => Yii::t('app', 'The prepared transaction does not match your document: nothing was signed.'),
+				'failed' => Yii::t('app', 'The certification was not sent. Please try again.'),
+				'hashing' => Yii::t('app', 'Calculating the fingerprint...'),
+				'hashFailed' => Yii::t('app', 'The file cannot be read on this device.'),
+				'working' => Yii::t('app', 'Certifying the document...'),
+				'alreadyOnChain' => Yii::t('app', 'This document was already certified on the blockchain with your wallet: BlockCert has linked it.'),
+				'attestationFailed' => Yii::t('app', 'The attestation cannot be created on this device. Please try again.'),
+			],
+		];
 	}
 
 	public function actionLoginMessage()
@@ -249,7 +310,7 @@ class CertifyController extends Controller
 	public function actionRetry()
 	{
 		[$config, $userId, $address] = $this->context();
-		$certification = $this->ownCertification($userId, Certification::STATUS_SENT);
+		$certification = $this->ownCertification($userId, [Certification::STATUS_SENT]);
 		$session = BlockCertSession::get($userId, $address);
 		if ($session === null) {
 			return ['success' => false, 'login' => true];
@@ -272,7 +333,7 @@ class CertifyController extends Controller
 	public function actionCheck()
 	{
 		[$config, $userId, $address] = $this->context();
-		$certification = $this->ownCertification($userId, Certification::STATUS_REGISTERED);
+		$certification = $this->ownCertification($userId, [Certification::STATUS_REGISTERED]);
 		$session = BlockCertSession::get($userId, $address);
 		if ($session === null) {
 			return ['success' => false, 'login' => true];
@@ -282,7 +343,46 @@ class CertifyController extends Controller
 		} catch (BlockCertException $e) {
 			return $this->failure($e, $userId);
 		}
-		return ['success' => true, 'status' => $status, 'label' => self::statusLabel($status)];
+		// esito definitivo salvato nel wallet: la pagina lo mostra anche dopo, e da confermata si scarica l'attestato
+		$final = ['confirmed' => Certification::STATUS_CONFIRMED, 'failed' => Certification::STATUS_FAILED][$status] ?? null;
+		if ($final !== null) {
+			$certification->status = $final;
+			$certification->save(false, ['status', 'updated_at']);
+		}
+		return ['success' => true, 'status' => $status, 'label' => self::statusLabel($status), 'final' => $final !== null];
+	}
+
+	/**
+	 * Dati e testi dell'attestato di una certificazione confermata, presi da BlockCert con la sessione dell'utente.
+	 * Prima di passarli al browser si confrontano con la certificazione salvata nel wallet: stessa transazione,
+	 * stessa impronta, wallet dell'utente, verifica pubblica su BlockCert.
+	 */
+	public function actionAttestation()
+	{
+		[$config, $userId, $address] = $this->context();
+		$certification = $this->ownCertification($userId, [Certification::STATUS_CONFIRMED]);
+		$session = BlockCertSession::get($userId, $address);
+		if ($session === null) {
+			return ['success' => false, 'login' => true];
+		}
+		try {
+			$attestation = $this->client($config)->attestation($session, (int) $certification->request_id, Yii::$app->language);
+		} catch (BlockCertException $e) {
+			if ($e->reason === BlockCertException::REJECTED && $e->status === 409) {
+				Yii::$app->response->statusCode = 409;
+				return ['success' => false, 'error' => Yii::t('app', 'BlockCert cannot confirm this certification on the blockchain now. Please try again later.')];
+			}
+			return $this->failure($e, $userId);
+		}
+		$data = $attestation['data'];
+		if (strtolower($data['txHash']) !== $certification->tx_hash || $data['documentHash'] !== $certification->document_hash
+			|| strtolower($data['walletAddress']) !== $address || strtolower($data['contractAddress']) !== $config->registry
+			|| !str_starts_with($data['verifyUrl'], $config->origin . '/verify?')) {
+			Yii::warning('BlockCert attestation does not match the certification', __METHOD__);
+			Yii::$app->response->statusCode = 502;
+			return ['success' => false, 'error' => Yii::t('app', 'BlockCert sent an attestation that does not match this certification.')];
+		}
+		return ['success' => true] + $attestation;
 	}
 
 	/** Testo dello stato di una richiesta BlockCert. */
@@ -297,21 +397,21 @@ class CertifyController extends Controller
 		return Yii::t('app', $labels[$status] ?? 'Unknown');
 	}
 
-	/** ultima certificazione inviata dall'utente: la pagina mostra solo questa (lo storico è su BlockCert) */
+	/** ultima certificazione inviata dall'utente, in evidenza nella pagina "Certifica un documento" */
 	private static function lastCertification(int $userId): ?Certification
 	{
 		return Certification::find()->where(['id_user' => $userId])->orderBy(['id' => SORT_DESC])->limit(1)->one();
 	}
 
-	/** l'ultima certificazione dell'utente, solo se l'id inviato è il suo e nello stato atteso */
-	private function ownCertification(int $userId, string $status): Certification
+	/** una certificazione dell'utente, solo se l'id inviato è suo e la certificazione è in uno degli stati attesi */
+	private function ownCertification(int $userId, array $statuses): Certification
 	{
 		$id = filter_var(Yii::$app->request->post('id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-		$last = self::lastCertification($userId);
-		if ($id === false || $last === null || (int) $last->id !== $id || $last->status !== $status) {
+		$certification = $id === false ? null : Certification::findOne(['id' => $id, 'id_user' => $userId]);
+		if ($certification === null || !in_array($certification->status, $statuses, true)) {
 			throw new BadRequestHttpException(Yii::t('app', 'Invalid request.'));
 		}
-		return $last;
+		return $certification;
 	}
 
 	/** @return array{0: object, 1: int, 2: string} configurazione, utente, indirizzo registrato */
