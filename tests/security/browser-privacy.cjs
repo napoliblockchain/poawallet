@@ -34,7 +34,7 @@ vm.runInContext(fs.readFileSync(path.join(root, 'web/src/js/idb-utility.js'), 'u
   check(captured.length === 0, 'synthetic secret-bearing storage operations emit no console payload');
   const worker = fs.readFileSync(path.join(root, 'web/service-worker.js'), 'utf8');
   check(worker.includes("importScripts('src/js/idb-utility.js?v=027')"), 'service worker import bypasses stale sensitive utility code');
-  check(worker.includes('poawallet-static-028') && worker.includes('poawallet-dynamic-028'), 'PWA caches are versioned for the security update');
+  check(worker.includes('poawallet-static-029') && worker.includes('poawallet-dynamic-029'), 'PWA caches are versioned for the security update');
   if (process.argv[2]) {
     const baselineLogs = [];
     const control = { ...context, console: { log: (...args) => baselineLogs.push(args) } };
