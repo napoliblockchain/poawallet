@@ -109,4 +109,37 @@ const VECTOR = {
 check(fixed.address === VECTOR.address && fixedSig.r === VECTOR.r && fixedSig.s === VECTOR.s && fixedSig.v === VECTOR.v
     && fixedTx.from === VECTOR.address, 'Fixed vector: deterministic signature, same values checked by the PHP test');
 
+// --- SIP-047: messaggio di accesso a BlockCert, controllato prima della firma
+const NOW = Date.parse('2026-12-10T10:01:00Z');
+const signInExpected = { domain: 'blockcert.napoliblockchain.it', uri: 'https://blockcert.napoliblockchain.it', address: wallet.address.toLowerCase(), chainId: 2118 };
+const signInLines = (over = {}) => {
+    const f = { domain: signInExpected.domain, address: wallet.address, statement: 'Accedi a BlockCert. Questa richiesta non invia una transazione e non costa gas.',
+        uri: signInExpected.uri, version: '1', chainId: '2118', nonce: 'a1'.repeat(52), issued: '2026-12-10T10:00:00.000Z', expires: '2026-12-10T10:05:00.000Z', ...over };
+    return [`${f.domain} wants you to sign in with your Ethereum account:`, f.address, '', f.statement, '', `URI: ${f.uri}`, `Version: ${f.version}`,
+        `Chain ID: ${f.chainId}`, `Nonce: ${f.nonce}`, `Issued At: ${f.issued}`, `Expiration Time: ${f.expires}`];
+};
+const signIn = (over) => signInLines(over).join('\n');
+check(WalletKeys.checkSignIn(signIn(), signInExpected, NOW) === true, 'BlockCert sign-in message for this wallet accepted');
+for (const [label, message] of [
+    ['phishing domain', signIn({ domain: 'blockcert.example' })],
+    ['other address', signIn({ address: '0x' + '11'.repeat(20) })],
+    ['other URI', signIn({ uri: 'https://evil.example' })],
+    ['other chain', signIn({ chainId: '1' })],
+    ['other version', signIn({ version: '2' })],
+    ['expired', signIn({ expires: '2026-12-10T10:00:30.000Z' })],
+    ['expiry too far', signIn({ expires: '2026-12-11T10:00:00.000Z' })],
+    ['no expiry', signInLines().slice(0, 10).join('\n')],
+    ['issued in the future', signIn({ issued: '2026-12-10T11:00:00.000Z' })],
+    ['bad nonce', signIn({ nonce: 'x y' })],
+    ['extra resources field', [...signInLines(), 'Resources:', '- https://evil.example/approve'].join('\n')],
+    ['statement hiding a second field', signIn({ statement: 'Hi\nURI: https://evil.example' })],
+    ['carriage returns', signIn().replace(/\n/g, '\r\n')],
+    ['empty statement', signIn({ statement: '' })],
+]) {
+    check(throws(() => WalletKeys.checkSignIn(message, signInExpected, NOW)) === 'signin_mismatch', 'Sign-in not signed: ' + label);
+}
+const signInSignature = WalletKeys.signMessage(opened.wallet, signIn());
+check(/^0x[0-9a-f]{130}$/.test(signInSignature) && ethers.verifyMessage(signIn(), signInSignature) === wallet.address,
+    'Sign-in signature (EIP-191) recovers the wallet address');
+
 console.log('PASS ' + checks + ' wallet keys checks');
