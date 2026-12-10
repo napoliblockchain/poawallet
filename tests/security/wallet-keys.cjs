@@ -142,4 +142,30 @@ const signInSignature = WalletKeys.signMessage(opened.wallet, signIn());
 check(/^0x[0-9a-f]{130}$/.test(signInSignature) && ethers.verifyMessage(signIn(), signInSignature) === wallet.address,
     'Sign-in signature (EIP-191) recovers the wallet address');
 
+// --- SIP-047: certify(impronta) sul registro BlockCert, controllata prima della firma
+const registry = '0x' + 'ab'.repeat(20);
+const docHash = 'ef'.repeat(32);
+const certify = new ethers.Interface(['function certify(bytes32 documentHash)']);
+const certPrepared = { id: 'c', from: wallet.address.toLowerCase(), chainId: '2118', nonce: '8', gasPrice: '1000', gasLimit: '100000', to: registry,
+    value: '0', data: certify.encodeFunctionData('certify', ['0x' + docHash]) };
+const certExpected = { from: wallet.address, registry: registry.toUpperCase().replace('0X', '0x'), chainId: '2118', hash: docHash };
+check(WalletKeys.checkCertify(certPrepared, certExpected) === true, 'Certify: transaction matching the selector of the contract ABI accepted');
+for (const [label, change] of [
+    ['other sender', { from: '0x' + '11'.repeat(20) }],
+    ['other registry', { to: '0x' + '12'.repeat(20) }],
+    ['other chain', { chainId: '1' }],
+    ['ether value', { value: '1' }],
+    ['other document', { data: certify.encodeFunctionData('certify', ['0x' + 'aa'.repeat(32)]) }],
+    ['other function', { data: transfer.encodeFunctionData('transfer', [to, 150n]) }],
+    ['extra data', { data: certPrepared.data + '00' }],
+]) {
+    check(throws(() => WalletKeys.checkCertify({ ...certPrepared, ...change }, certExpected)) === 'prepared_mismatch', 'Certify not signed: ' + label);
+}
+check(throws(() => WalletKeys.checkCertify(certPrepared, { ...certExpected, hash: docHash.toUpperCase() })) === 'invalid_hash'
+    && throws(() => WalletKeys.checkCertify(certPrepared, { ...certExpected, hash: '' })) === 'invalid_hash', 'Certify: malformed local hash, not signed');
+const certSig = WalletKeys.sign(opened.wallet, certPrepared);
+const certTx = ethers.Transaction.from({ type: 0, chainId: 2118n, nonce: 8, gasPrice: 1000n, gasLimit: 100000n, to: registry, value: 0n, data: certPrepared.data });
+certTx.signature = ethers.Signature.from(certSig);
+check(certTx.from === wallet.address, 'Certify signature recovers the wallet address');
+
 console.log('PASS ' + checks + ' wallet keys checks');

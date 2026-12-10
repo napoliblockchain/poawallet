@@ -1,5 +1,6 @@
 <?php
 
+use app\components\BlockCertConfig;
 use app\components\UserRole;
 use app\components\WebApp;
 use yii\helpers\Html;
@@ -16,6 +17,12 @@ $main = [
 ];
 $more = [
     ['messages', ['/messages/index'], 'fas fa-envelope', Yii::t('app', 'Notifications')],
+];
+// SIP-047: certificazione dei documenti con BlockCert, solo se configurata
+if (BlockCertConfig::enabled()) {
+    $more[] = ['certify', ['/certify/index'], 'fas fa-stamp', Yii::t('app', 'Certify a document')];
+}
+$more = [...$more,
     // rete e token dalle variabili d'ambiente (SIP-032): solo la pagina informativa
     ['network', ['/network/index'], 'fas fa-network-wired', Yii::t('app', 'Network info')],
 ];
