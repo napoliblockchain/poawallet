@@ -123,6 +123,51 @@ class BlockCertClient
         return $status;
     }
 
+    /** testi dell'attestato PDF, tradotti da BlockCert nella lingua dell'utente */
+    public const ATTESTATION_LABELS = ['title', 'subtitle', 'sectionDocument', 'documentTitle', 'documentType', 'fingerprint',
+        'sectionCertification', 'certifiedAt', 'certificationId', 'certifier', 'sectionBlockchain', 'network', 'contract',
+        'transaction', 'block', 'verifyTitle', 'verifySteps', 'noteTitle', 'noteText', 'generatedOn', 'fileName'];
+
+    /**
+     * Dati e testi dell'attestato di una certificazione confermata (il PDF si costruisce nel browser).
+     * BlockCert lo rilascia solo dopo aver ricontrollato la certificazione sul contratto.
+     * Solo i campi attesi, ognuno col suo formato: il resto della risposta non passa.
+     * @return array{locale: string, data: array, labels: array<string, string>}
+     * @throws BlockCertException
+     */
+    public function attestation(string $session, int $requestId, string $language): array
+    {
+        $answer = $this->call('/certifications/' . $requestId . '/attestation', null, $session, $language)['data'];
+        $data = is_array($answer['data'] ?? null) ? $answer['data'] : [];
+        $labels = is_array($answer['labels'] ?? null) ? $answer['labels'] : [];
+        $text = static fn($v, int $max) => is_string($v) && $v !== '' && strlen($v) <= $max && preg_match('/^[^\p{Cc}]*$/u', $v) === 1;
+        $hex = static fn($v, int $length) => is_string($v) && preg_match('/^0x[0-9a-fA-F]{' . $length . '}$/D', $v) === 1;
+        $url = static fn($v) => is_string($v) && strlen($v) <= 512 && preg_match('~^https://[^\s"<>]+$~D', $v) === 1;
+        $valid = $text($answer['locale'] ?? null, 8)
+            && is_int($data['requestId'] ?? null) && $data['requestId'] === $requestId
+            && $text($data['title'] ?? null, 255) && $text($data['documentType'] ?? null, 255)
+            && is_string($data['documentHash'] ?? null) && preg_match('/^[0-9a-f]{64}$/D', $data['documentHash']) === 1
+            && $hex($data['walletAddress'] ?? null, 40) && $hex($data['contractAddress'] ?? null, 40) && $hex($data['txHash'] ?? null, 64)
+            && $text($data['chainId'] ?? null, 64) && $text($data['chainName'] ?? null, 255) && is_int($data['numericChainId'] ?? null)
+            && (($data['blockNumber'] ?? null) === null || is_int($data['blockNumber'])) && is_int($data['certifiedAt'] ?? null)
+            && is_string($data['certificationId'] ?? null) && preg_match('/^[0-9]{1,78}$/D', $data['certificationId']) === 1
+            && $url($data['verifyUrl'] ?? null) && (($data['explorerUrl'] ?? null) === null || $url($data['explorerUrl']));
+        foreach (self::ATTESTATION_LABELS as $key) {
+            $valid = $valid && $text($labels[$key] ?? null, 1000);
+        }
+        if (!$valid) {
+            Yii::warning('BlockCert attestation not in the expected format', __METHOD__);
+            throw new BlockCertException(BlockCertException::UNAVAILABLE);
+        }
+        $fields = ['requestId', 'title', 'documentType', 'documentHash', 'walletAddress', 'chainId', 'chainName', 'numericChainId',
+            'contractAddress', 'txHash', 'blockNumber', 'certifiedAt', 'certificationId', 'verifyUrl', 'explorerUrl'];
+        return [
+            'locale' => $answer['locale'],
+            'data' => array_intersect_key($data + ['blockNumber' => null, 'explorerUrl' => null], array_flip($fields)),
+            'labels' => array_intersect_key($labels, array_flip(self::ATTESTATION_LABELS)),
+        ];
+    }
+
     private static function requestId($value): int
     {
         if (!is_int($value) || $value < 1) {
@@ -135,13 +180,14 @@ class BlockCertClient
      * @return array{response: Response, data: array}
      * @throws BlockCertException
      */
-    private function call(string $path, array $json, ?string $session, ?string $language): array
+    /** $json null: richiesta GET (sola lettura), altrimenti POST con il corpo JSON */
+    private function call(string $path, ?array $json, ?string $session, ?string $language): array
     {
         $headers = ['Authorization' => 'Bearer ' . $this->config->token, 'Accept' => 'application/json'];
         if ($language !== null) {
             $headers['Accept-Language'] = substr($language, 0, 2);
         }
-        $request = $this->http->post($path, $json, $headers);
+        $request = $json === null ? $this->http->get($path, null, $headers) : $this->http->post($path, $json, $headers);
         if ($session !== null) {
             $request->addCookies([['name' => self::SESSION_COOKIE, 'value' => $session]]);
         }
