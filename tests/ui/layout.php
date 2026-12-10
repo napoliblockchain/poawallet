@@ -226,6 +226,23 @@ check(is_array($options) && $options['requestURL'] === '/certify/request' && $op
     && $options['domain'] === 'blockcert.example' && $options['registry'] === '0x' . str_repeat('ab', 20) && $options['chainId'] === (string) $tts['chainId'],
     'Certify: page options (endpoints, BlockCert domain, registry, chain)');
 check(!str_contains($certify, str_repeat('t', 48)), 'Certify: wallet credential never in the page');
+check(!str_contains($certify, 'id="certify-last"'), 'Certify: no last-certification card before the first certification');
+// SIP-047 passo W3: ultima certificazione con stato, nuovo tentativo o controllo, verifica pubblica
+$lastTx = '0x' . str_repeat('9a', 32);
+$db->createCommand()->insert('certification', ['id_user' => $userId, 'request_id' => 12, 'title' => '<i>Verbale</i>', 'document_hash' => str_repeat('ef', 32),
+    'tx_hash' => $lastTx, 'status' => 'sent', 'created_at' => time(), 'updated_at' => time()])->execute();
+$lastId = (int) $db->getLastInsertID();
+$certify = $render('certify/index');
+$csp($certify, 'certify/index (last certification)');
+check(str_contains($certify, 'id="certify-last"') && str_contains($certify, 'data-certify-retry="' . $lastId . '"') && !str_contains($certify, 'data-certify-check=')
+    && str_contains($certify, 'not yet recorded in BlockCert') && str_contains($certify, $lastTx) && !str_contains($certify, '<i>Verbale</i>')
+    && str_contains($certify, '&lt;i&gt;Verbale&lt;/i&gt;'), 'Certify: hash not recorded in BlockCert, retry button, encoded title');
+check(str_contains($certify, 'href="https://blockcert.example/verify?chain=eip155%3A' . $tts['chainId'] . '&amp;tx=' . $lastTx . '"'), 'Certify: link to the public verification of the transaction');
+$db->createCommand()->update('certification', ['status' => 'registered'], ['id' => $lastId])->execute();
+$certify = $render('certify/index');
+check(str_contains($certify, 'data-certify-check="' . $lastId . '"') && !str_contains($certify, 'data-certify-retry=') && str_contains($certify, 'Recorded in BlockCert'),
+    'Certify: recorded in BlockCert, check-status button');
+$db->createCommand()->delete('certification', ['id_user' => $userId])->execute();
 unlink($blockcertToken);
 putenv('BLOCKCERT_URL');
 putenv('BLOCKCERT_REGISTRY_ADDRESS');

@@ -107,6 +107,22 @@ class BlockCertClient
         $this->call('/certifications/' . $requestId . '/submit', ['txHash' => $txHash], $session, null);
     }
 
+    /** stati di una richiesta in BlockCert */
+    public const STATUSES = ['awaiting_user_tx', 'pending_confirmation', 'confirmed', 'failed'];
+
+    /**
+     * Stato della richiesta; BlockCert, quando è il momento, rilegge prima la ricevuta sulla chain.
+     * @throws BlockCertException
+     */
+    public function check(string $session, int $requestId): string
+    {
+        $status = $this->call('/certifications/' . $requestId . '/check', [], $session, null)['data']['status'] ?? null;
+        if (!in_array($status, self::STATUSES, true)) {
+            throw new BlockCertException(BlockCertException::UNAVAILABLE);
+        }
+        return $status;
+    }
+
     private static function requestId($value): int
     {
         if (!is_int($value) || $value < 1) {
