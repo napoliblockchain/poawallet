@@ -23,6 +23,7 @@ use app\components\WebApp;
 use app\components\Settings;
 use app\components\Erc20;
 use app\components\NotificationService;
+use app\components\SigningSlot;
 
 class SendController extends Controller
 {
@@ -224,7 +225,7 @@ class SendController extends Controller
 
 	/**
 	 * SIP-045 passo D: prepara un invio da firmare nel browser. Mittente = indirizzo registrato per l'utente (mai dal
-	 * browser), importo e saldo controllati qui. I campi restano in cache per 5 minuti, una sola volta, per l'utente.
+	 * browser), importo e saldo controllati qui. I campi restano 5 minuti nell'operazione in corso dell'utente (SigningSlot).
 	 */
 	public function actionPrepare()
 	{
@@ -261,12 +262,12 @@ class SendController extends Controller
 			'value' => '0',
 			'data' => Erc20::transferData($to, $units, Erc20::napayReference($memo)),
 		];
-		$id = bin2hex(random_bytes(16));
 		$chainId = (int) $settings->blockchain->chain_id;
-		Yii::$app->cache->set(self::preparedKey($id), [
-			'user' => $userId, 'from' => strtolower($from), 'to' => $to, 'amount' => (string) Yii::$app->request->post('amount'),
+		// SIP-047: una sola operazione firmata alla volta per utente; un invio o una certificazione preparati prima decadono
+		$id = SigningSlot::open($userId, 'send', [
+			'from' => strtolower($from), 'to' => $to, 'amount' => (string) Yii::$app->request->post('amount'),
 			'memo' => $memo, 'chainId' => $chainId, 'fields' => $fields,
-		], 300);
+		]);
 
 		return [
 			'success' => true, 'id' => $id, 'from' => $from, 'chainId' => (string) $chainId, 'nonce' => $fields['nonce'],
@@ -282,12 +283,10 @@ class SendController extends Controller
 	{
 		Yii::$app->response->format = Response::FORMAT_JSON;
 		$userId = (int) Yii::$app->user->id;
-		$id = Yii::$app->request->post('id');
-		$prepared = is_string($id) && preg_match('/^[0-9a-f]{32}$/D', $id) === 1 ? Yii::$app->cache->get(self::preparedKey($id)) : false;
-		if (!is_array($prepared) || $prepared['user'] !== $userId) {
+		$prepared = SigningSlot::take($userId, Yii::$app->request->post('id'), 'send');
+		if ($prepared === null) {
 			throw new \yii\web\BadRequestHttpException(Yii::t('app', 'Transaction expired. Please try again.'));
 		}
-		Yii::$app->cache->delete(self::preparedKey($id));
 		$r = Yii::$app->request->post('r');
 		$s = Yii::$app->request->post('s');
 		$v = filter_var(Yii::$app->request->post('v'), FILTER_VALIDATE_INT);
@@ -314,11 +313,6 @@ class SendController extends Controller
 			'url' => Url::to(['/send/validate-transaction']),
 			'row' => (new WebApp)->showTransactionRow($tokens, $prepared['from'], false, 'send'),
 		];
-	}
-
-	private static function preparedKey(string $id): string
-	{
-		return 'send-prepared:' . $id;
 	}
 
 	/** invio registrato in archivio, stato "new" fino alla ricevuta (validate-transaction o indicizzatore) */

@@ -204,6 +204,50 @@ check(str_contains($detail, 'data-trans-check="/transactions/get-transaction-det
 $csp($detail, 'transactions/view');
 $db->createCommand()->delete('transactions', ['id' => $txId])->execute();
 
+// --- SIP-047: "Certifica un documento", solo con BlockCert configurato; script dal bundle, opzioni in un attributo
+check(!str_contains($wallet, 'href="/certify/index"'), 'Certify: no menu entry while BlockCert is not configured');
+try { $render('certify/index'); check(false, 'Certify: page off without configuration'); } catch (yii\web\NotFoundHttpException $e) { check(true, 'Certify: page off without configuration (404)'); }
+$blockcertToken = sys_get_temp_dir() . '/ui-blockcert-' . bin2hex(random_bytes(4));
+file_put_contents($blockcertToken, str_repeat('t', 48));
+putenv('BLOCKCERT_URL=https://blockcert.example');
+putenv('BLOCKCERT_REGISTRY_ADDRESS=0x' . str_repeat('Ab', 20));
+putenv('BLOCKCERT_SERVICE_TOKEN_FILE=' . $blockcertToken);
+$certify = $render('certify/index');
+$csp($certify, 'certify/index');
+check(str_contains($certify, 'href="/certify/index"') && str_contains($certify, 'id="certify-file"') && str_contains($certify, 'id="certify-title"')
+    && str_contains($certify, 'id="certify-hash"') && str_contains($certify, 'href="https://blockcert.example/certifications"'),
+    'Certify: menu entry, file, title, fingerprint, link to the certifications on BlockCert');
+check(str_contains($certify, '/bundles/certify/certify.js') && str_contains($certify, '/bundles/walletkeys/wallet-keys.js')
+    && preg_match('~id="certifyPinModal"[^>]*>\s*<div class="modal-dialog modal-fullscreen">~', $certify) === 1 && str_contains($certify, 'class="certify-pin-missing'),
+    'Certify: bundle script, signing library, full-screen PIN dialog with the no-PIN hint');
+preg_match('/data-options="([^"]*)"/', $certify, $options);
+$options = json_decode(html_entity_decode($options[1] ?? '', ENT_QUOTES), true);
+check(is_array($options) && $options['requestURL'] === '/certify/request' && $options['submitURL'] === '/certify/submit' && $options['loginURL'] === '/certify/login'
+    && $options['domain'] === 'blockcert.example' && $options['registry'] === '0x' . str_repeat('ab', 20) && $options['chainId'] === (string) $tts['chainId'],
+    'Certify: page options (endpoints, BlockCert domain, registry, chain)');
+check(!str_contains($certify, str_repeat('t', 48)), 'Certify: wallet credential never in the page');
+check(!str_contains($certify, 'id="certify-last"'), 'Certify: no last-certification card before the first certification');
+// SIP-047 passo W3: ultima certificazione con stato, nuovo tentativo o controllo, verifica pubblica
+$lastTx = '0x' . str_repeat('9a', 32);
+$db->createCommand()->insert('certification', ['id_user' => $userId, 'request_id' => 12, 'title' => '<i>Verbale</i>', 'document_hash' => str_repeat('ef', 32),
+    'tx_hash' => $lastTx, 'status' => 'sent', 'created_at' => time(), 'updated_at' => time()])->execute();
+$lastId = (int) $db->getLastInsertID();
+$certify = $render('certify/index');
+$csp($certify, 'certify/index (last certification)');
+check(str_contains($certify, 'id="certify-last"') && str_contains($certify, 'data-certify-retry="' . $lastId . '"') && !str_contains($certify, 'data-certify-check=')
+    && str_contains($certify, 'not yet recorded in BlockCert') && str_contains($certify, $lastTx) && !str_contains($certify, '<i>Verbale</i>')
+    && str_contains($certify, '&lt;i&gt;Verbale&lt;/i&gt;'), 'Certify: hash not recorded in BlockCert, retry button, encoded title');
+check(str_contains($certify, 'href="https://blockcert.example/verify?chain=eip155%3A' . $tts['chainId'] . '&amp;tx=' . $lastTx . '"'), 'Certify: link to the public verification of the transaction');
+$db->createCommand()->update('certification', ['status' => 'registered'], ['id' => $lastId])->execute();
+$certify = $render('certify/index');
+check(str_contains($certify, 'data-certify-check="' . $lastId . '"') && !str_contains($certify, 'data-certify-retry=') && str_contains($certify, 'Recorded in BlockCert'),
+    'Certify: recorded in BlockCert, check-status button');
+$db->createCommand()->delete('certification', ['id_user' => $userId])->execute();
+unlink($blockcertToken);
+putenv('BLOCKCERT_URL');
+putenv('BLOCKCERT_REGISTRY_ADDRESS');
+putenv('BLOCKCERT_SERVICE_TOKEN_FILE');
+
 // --- pagina di accesso comune alle app Napay: catena animata, marchio, supporter
 $app->user->setIdentity(null);
 $login = $render('site/login');

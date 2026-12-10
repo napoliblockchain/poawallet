@@ -109,4 +109,63 @@ const VECTOR = {
 check(fixed.address === VECTOR.address && fixedSig.r === VECTOR.r && fixedSig.s === VECTOR.s && fixedSig.v === VECTOR.v
     && fixedTx.from === VECTOR.address, 'Fixed vector: deterministic signature, same values checked by the PHP test');
 
+// --- SIP-047: messaggio di accesso a BlockCert, controllato prima della firma
+const NOW = Date.parse('2026-12-10T10:01:00Z');
+const signInExpected = { domain: 'blockcert.napoliblockchain.it', uri: 'https://blockcert.napoliblockchain.it', address: wallet.address.toLowerCase(), chainId: 2118 };
+const signInLines = (over = {}) => {
+    const f = { domain: signInExpected.domain, address: wallet.address, statement: 'Accedi a BlockCert. Questa richiesta non invia una transazione e non costa gas.',
+        uri: signInExpected.uri, version: '1', chainId: '2118', nonce: 'a1'.repeat(52), issued: '2026-12-10T10:00:00.000Z', expires: '2026-12-10T10:05:00.000Z', ...over };
+    return [`${f.domain} wants you to sign in with your Ethereum account:`, f.address, '', f.statement, '', `URI: ${f.uri}`, `Version: ${f.version}`,
+        `Chain ID: ${f.chainId}`, `Nonce: ${f.nonce}`, `Issued At: ${f.issued}`, `Expiration Time: ${f.expires}`];
+};
+const signIn = (over) => signInLines(over).join('\n');
+check(WalletKeys.checkSignIn(signIn(), signInExpected, NOW) === true, 'BlockCert sign-in message for this wallet accepted');
+for (const [label, message] of [
+    ['phishing domain', signIn({ domain: 'blockcert.example' })],
+    ['other address', signIn({ address: '0x' + '11'.repeat(20) })],
+    ['other URI', signIn({ uri: 'https://evil.example' })],
+    ['other chain', signIn({ chainId: '1' })],
+    ['other version', signIn({ version: '2' })],
+    ['expired', signIn({ expires: '2026-12-10T10:00:30.000Z' })],
+    ['expiry too far', signIn({ expires: '2026-12-11T10:00:00.000Z' })],
+    ['no expiry', signInLines().slice(0, 10).join('\n')],
+    ['issued in the future', signIn({ issued: '2026-12-10T11:00:00.000Z' })],
+    ['bad nonce', signIn({ nonce: 'x y' })],
+    ['extra resources field', [...signInLines(), 'Resources:', '- https://evil.example/approve'].join('\n')],
+    ['statement hiding a second field', signIn({ statement: 'Hi\nURI: https://evil.example' })],
+    ['carriage returns', signIn().replace(/\n/g, '\r\n')],
+    ['empty statement', signIn({ statement: '' })],
+]) {
+    check(throws(() => WalletKeys.checkSignIn(message, signInExpected, NOW)) === 'signin_mismatch', 'Sign-in not signed: ' + label);
+}
+const signInSignature = WalletKeys.signMessage(opened.wallet, signIn());
+check(/^0x[0-9a-f]{130}$/.test(signInSignature) && ethers.verifyMessage(signIn(), signInSignature) === wallet.address,
+    'Sign-in signature (EIP-191) recovers the wallet address');
+
+// --- SIP-047: certify(impronta) sul registro BlockCert, controllata prima della firma
+const registry = '0x' + 'ab'.repeat(20);
+const docHash = 'ef'.repeat(32);
+const certify = new ethers.Interface(['function certify(bytes32 documentHash)']);
+const certPrepared = { id: 'c', from: wallet.address.toLowerCase(), chainId: '2118', nonce: '8', gasPrice: '1000', gasLimit: '100000', to: registry,
+    value: '0', data: certify.encodeFunctionData('certify', ['0x' + docHash]) };
+const certExpected = { from: wallet.address, registry: registry.toUpperCase().replace('0X', '0x'), chainId: '2118', hash: docHash };
+check(WalletKeys.checkCertify(certPrepared, certExpected) === true, 'Certify: transaction matching the selector of the contract ABI accepted');
+for (const [label, change] of [
+    ['other sender', { from: '0x' + '11'.repeat(20) }],
+    ['other registry', { to: '0x' + '12'.repeat(20) }],
+    ['other chain', { chainId: '1' }],
+    ['ether value', { value: '1' }],
+    ['other document', { data: certify.encodeFunctionData('certify', ['0x' + 'aa'.repeat(32)]) }],
+    ['other function', { data: transfer.encodeFunctionData('transfer', [to, 150n]) }],
+    ['extra data', { data: certPrepared.data + '00' }],
+]) {
+    check(throws(() => WalletKeys.checkCertify({ ...certPrepared, ...change }, certExpected)) === 'prepared_mismatch', 'Certify not signed: ' + label);
+}
+check(throws(() => WalletKeys.checkCertify(certPrepared, { ...certExpected, hash: docHash.toUpperCase() })) === 'invalid_hash'
+    && throws(() => WalletKeys.checkCertify(certPrepared, { ...certExpected, hash: '' })) === 'invalid_hash', 'Certify: malformed local hash, not signed');
+const certSig = WalletKeys.sign(opened.wallet, certPrepared);
+const certTx = ethers.Transaction.from({ type: 0, chainId: 2118n, nonce: 8, gasPrice: 1000n, gasLimit: 100000n, to: registry, value: 0n, data: certPrepared.data });
+certTx.signature = ethers.Signature.from(certSig);
+check(certTx.from === wallet.address, 'Certify signature recovers the wallet address');
+
 console.log('PASS ' + checks + ' wallet keys checks');
