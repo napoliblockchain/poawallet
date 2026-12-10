@@ -96,6 +96,21 @@
         return true;
     }
 
+    // SIP-047: certify(impronta) sul registro BlockCert configurato nel wallet, dal wallet dell'utente, senza valore.
+    // L'impronta è quella calcolata qui dal file: se il server o BlockCert la cambiano, non si firma.
+    function checkCertify(prepared, expected) {
+        if (!/^[0-9a-f]{64}$/.test(String(expected.hash))) throw new Error("invalid_hash");
+        var checks = [
+            String(prepared.from).toLowerCase() === String(expected.from).toLowerCase(),
+            String(prepared.to).toLowerCase() === String(expected.registry).toLowerCase(),
+            BigInt(prepared.chainId) === BigInt(expected.chainId),
+            BigInt(prepared.value) === 0n,
+            String(prepared.data).toLowerCase() === "0x24c74c78" + expected.hash,
+        ];
+        if (checks.indexOf(false) !== -1) throw new Error("prepared_mismatch");
+        return true;
+    }
+
     // firma della transazione preparata: al server tornano solo r, s, v
     function sign(wallet, prepared) {
         var tx = ethers.Transaction.from({
@@ -152,6 +167,7 @@
         lock: lock,
         open: open,
         checkPrepared: checkPrepared,
+        checkCertify: checkCertify,
         sign: sign,
         checkSignIn: checkSignIn,
         signMessage: signMessage,

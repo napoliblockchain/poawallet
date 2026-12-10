@@ -7,6 +7,7 @@ use yii\filters\AccessControl;
 use yii\filters\VerbFilter;
 use yii\web\BadRequestHttpException;
 use yii\web\Controller;
+use yii\web\ForbiddenHttpException;
 use yii\web\HttpException;
 use yii\web\NotFoundHttpException;
 use yii\web\Response;
@@ -16,6 +17,9 @@ use app\components\BlockCertConfig;
 use app\components\BlockCertException;
 use app\components\BlockCertSession;
 use app\components\ChainConfig;
+use app\components\Erc20;
+use app\components\SigningSlot;
+use app\models\Certification;
 use app\models\Logs;
 use app\models\MPWallets;
 
@@ -26,6 +30,10 @@ use app\models\MPWallets;
  * Passo W1: accesso a BlockCert.
  *   POST certify/login-message -> messaggio da firmare, emesso da BlockCert per l'indirizzo registrato
  *   POST certify/login         -> messaggio firmato: sessione BlockCert aperta e tenuta sul server
+ * Passo W2: certificazione.
+ *   GET  certify/index   -> pagina "Certifica un documento" (impronta calcolata nel browser, il file non esce)
+ *   POST certify/request -> richiesta in BlockCert, transazione certify controllata qui e preparata da firmare
+ *   POST certify/submit  -> solo la firma: transazione ricomposta, firmatario verificato, inviata, hash a BlockCert
  */
 class CertifyController extends Controller
 {
@@ -41,15 +49,30 @@ class CertifyController extends Controller
 			],
 			'verbs' => [
 				'class' => VerbFilter::class,
-				'actions' => ['login-message' => ['POST'], 'login' => ['POST']],
+				'actions' => ['login-message' => ['POST'], 'login' => ['POST'], 'request' => ['POST'], 'submit' => ['POST']],
 			],
 		];
 	}
 
+	/** gas stimato dal nodo più un margine, entro un tetto: una certify costa sempre più o meno lo stesso */
+	private const GAS_MARGIN_PERCENT = 25;
+	private const GAS_CAP = 500000;
+
 	public function beforeAction($action)
 	{
-		Yii::$app->response->format = Response::FORMAT_JSON;
+		if ($action->id !== 'index') {
+			Yii::$app->response->format = Response::FORMAT_JSON;
+		}
 		return parent::beforeAction($action);
+	}
+
+	public function actionIndex()
+	{
+		[$config] = $this->context();
+		return $this->render('index', [
+			'config' => $config,
+			'chainId' => (int) ChainConfig::get()->blockchain->chain_id,
+		]);
 	}
 
 	public function actionLoginMessage()
@@ -88,6 +111,132 @@ class CertifyController extends Controller
 		return ['success' => true];
 	}
 
+	/**
+	 * Richiesta di certificazione in BlockCert e transazione da firmare. BlockCert prepara la certify; qui si controlla
+	 * tutta (mittente, registro configurato nel wallet, valore zero, dati = certify dell'impronta, chain) e si
+	 * aggiungono nonce e gas. Senza sessione BlockCert risponde `login: true`: il browser accede e riprova.
+	 */
+	public function actionRequest()
+	{
+		[$config, $userId, $address] = $this->context();
+		$title = Yii::$app->request->post('title');
+		$hash = Yii::$app->request->post('hash');
+		$title = is_string($title) ? trim($title) : '';
+		if ($title === '' || mb_strlen($title) > 255 || preg_match('/^[^\p{C}]+$/uD', $title) !== 1
+			|| !is_string($hash) || preg_match('/^[0-9a-f]{64}$/D', $hash) !== 1) {
+			throw new BadRequestHttpException(Yii::t('app', 'Invalid request.'));
+		}
+		$session = BlockCertSession::get($userId, $address);
+		if ($session === null) {
+			return ['success' => false, 'login' => true];
+		}
+		$chainId = (int) ChainConfig::get()->blockchain->chain_id;
+		$client = $this->client($config);
+		try {
+			$requestId = $client->createRequest($session, $title, $hash, 'eip155:' . $chainId, Yii::$app->language);
+			$tx = $client->prepareTx($session, $requestId, Yii::$app->language);
+		} catch (BlockCertException $e) {
+			return $this->failure($e, $userId);
+		}
+		if ($tx === null) {
+			// già sulla chain (per esempio una transazione di cui BlockCert non aveva l'hash): collegata, niente da firmare
+			return ['success' => true, 'certified' => true];
+		}
+		$data = Erc20::certifyData($hash);
+		if (strtolower($tx['from']) !== $address || strtolower($tx['to']) !== $config->registry
+			|| !in_array(strtolower($tx['value']), ['0', '0x0'], true) || strtolower($tx['data']) !== $data
+			|| strtolower($tx['chainId']) !== '0x' . dechex($chainId)) {
+			Yii::warning('BlockCert certify transaction does not match the request', __METHOD__);
+			Yii::$app->response->statusCode = 502;
+			return ['success' => false, 'error' => Yii::t('app', 'BlockCert prepared an unexpected transaction: nothing was signed.')];
+		}
+		$ERC20 = $this->erc20($userId);
+		if ((int) ChainConfig::get()->blockchain->zerogas === 1) {
+			$ERC20->loadGas($address);
+		}
+		$estimate = $ERC20->estimateGas($address, $config->registry, $data);
+		if ($estimate === null) {
+			return ['success' => false, 'error' => Yii::t('app', 'The network cannot certify this document now. Please try again later.')];
+		}
+		$gas = gmp_strval(gmp_div_q(gmp_mul(gmp_init($estimate), 100 + self::GAS_MARGIN_PERCENT), 100));
+		if (gmp_cmp($gas, self::GAS_CAP) > 0) {
+			Yii::warning('Certify gas estimate above the cap: ' . $estimate, __METHOD__);
+			return ['success' => false, 'error' => Yii::t('app', 'The network cannot certify this document now. Please try again later.')];
+		}
+		$fields = [
+			'nonce' => (string) $ERC20->getNonce($address, 'pending'),
+			'gasPrice' => '1000',
+			'gas' => $gas,
+			'to' => $config->registry,
+			'value' => '0',
+			'data' => $data,
+		];
+		// SIP-047, decisione 4: una sola operazione firmata alla volta, un invio preparato prima decade
+		$id = SigningSlot::open($userId, 'certify', [
+			'from' => $address, 'requestId' => $requestId, 'title' => $title, 'hash' => $hash, 'chainId' => $chainId, 'fields' => $fields,
+		]);
+		return [
+			'success' => true, 'id' => $id, 'from' => $address, 'chainId' => (string) $chainId, 'nonce' => $fields['nonce'],
+			'gasPrice' => $fields['gasPrice'], 'gasLimit' => $fields['gas'], 'to' => $fields['to'], 'value' => '0', 'data' => $data,
+		];
+	}
+
+	/**
+	 * Riceve solo la firma (r, s, v) della certify preparata: ricompone la transazione, verifica che il firmatario sia il
+	 * wallet dell'utente e la invia. Poi registra l'hash in BlockCert; se BlockCert non risponde l'hash resta nel
+	 * wallet (stato "sent") per un nuovo tentativo.
+	 */
+	public function actionSubmit()
+	{
+		[$config, $userId, $address] = $this->context();
+		$prepared = SigningSlot::take($userId, Yii::$app->request->post('id'), 'certify');
+		if ($prepared === null || $prepared['from'] !== $address) {
+			throw new BadRequestHttpException(Yii::t('app', 'Transaction expired. Please try again.'));
+		}
+		$r = Yii::$app->request->post('r');
+		$s = Yii::$app->request->post('s');
+		$v = filter_var(Yii::$app->request->post('v'), FILTER_VALIDATE_INT);
+		if (!Erc20::validSignaturePart($r) || !Erc20::validSignaturePart($s, true) || !in_array($v, [27, 28], true)) {
+			throw new BadRequestHttpException(Yii::t('app', 'Invalid request.'));
+		}
+		$ERC20 = $this->erc20($userId);
+		$signer = $ERC20->recoverSigner(Erc20::signingHash($prepared['fields'], $prepared['chainId']), $v, $r, $s);
+		if ($signer === null || $signer !== $prepared['from']) {
+			throw new ForbiddenHttpException(Yii::t('app', 'The signature does not match your wallet.'));
+		}
+		$sent = $ERC20->sendRaw(Erc20::serializeSigned($prepared['fields'], $prepared['chainId'], $v, $r, $s));
+		$txHash = is_string($sent['tx']) ? strtolower($sent['tx']) : '';
+		if ($sent['success'] !== 1 || preg_match('/^0x[0-9a-f]{64}$/D', $txHash) !== 1) {
+			Yii::warning('Signed certification not accepted by the node', __METHOD__);
+			return ['success' => false, 'error' => Yii::t('app', 'The network did not accept the transaction. Please try again.')];
+		}
+		$certification = new Certification([
+			'id_user' => $userId, 'request_id' => $prepared['requestId'], 'title' => $prepared['title'],
+			'document_hash' => $prepared['hash'], 'tx_hash' => $txHash, 'status' => Certification::STATUS_SENT,
+		]);
+		if (!$certification->save()) {
+			Yii::error('Certification not saved: ' . implode(',', array_keys($certification->errors)), __METHOD__);
+		}
+		Logs::write('BlockCert certification sent: ' . Yii::$app->user->identity->username);
+		$registered = false;
+		$session = BlockCertSession::get($userId, $address);
+		if ($session !== null) {
+			try {
+				$this->client($config)->submitTx($session, (int) $prepared['requestId'], $txHash);
+				$registered = true;
+			} catch (BlockCertException $e) {
+				if ($e->reason === BlockCertException::SESSION_EXPIRED) {
+					BlockCertSession::clear($userId);
+				}
+			}
+		}
+		if ($registered && !$certification->isNewRecord) {
+			$certification->status = Certification::STATUS_REGISTERED;
+			$certification->save(false, ['status', 'updated_at']);
+		}
+		return ['success' => true, 'txHash' => $txHash, 'registered' => $registered];
+	}
+
 	/** @return array{0: object, 1: int, 2: string} configurazione, utente, indirizzo registrato */
 	private function context(): array
 	{
@@ -103,14 +252,31 @@ class CertifyController extends Controller
 		return [$config, $userId, strtolower($address)];
 	}
 
+	/** accesso alla chain (i test offline lo sostituiscono) */
+	protected function erc20(int $userId): Erc20
+	{
+		return new Erc20($userId);
+	}
+
 	/** client di BlockCert (i test lo sostituiscono con uno su trasporto finto) */
 	protected function client(object $config): BlockCertClient
 	{
 		return new BlockCertClient($config);
 	}
 
-	private function failure(BlockCertException $e): array
+	private function failure(BlockCertException $e, ?int $userId = null): array
 	{
+		if ($e->reason === BlockCertException::SESSION_EXPIRED) {
+			// sessione chiusa da BlockCert: nuovo accesso dal browser, poi la stessa richiesta
+			if ($userId !== null) {
+				BlockCertSession::clear($userId);
+			}
+			return ['success' => false, 'login' => true];
+		}
+		if ($e->reason === BlockCertException::REJECTED && $e->status === 409) {
+			Yii::$app->response->statusCode = 409;
+			return ['success' => false, 'error' => Yii::t('app', 'This document is already certified with your wallet, or waiting for confirmation: see your certifications on BlockCert.')];
+		}
 		$codes = [BlockCertException::RATE_LIMITED => 429, BlockCertException::REJECTED => 422, BlockCertException::UNAVAILABLE => 502];
 		Yii::$app->response->statusCode = $codes[$e->reason];
 		$messages = [

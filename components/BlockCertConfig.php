@@ -45,6 +45,12 @@ final class BlockCertConfig
         ];
     }
 
+    /** Certificazione accesa (URL di BlockCert impostato): per mostrare la voce di menu senza leggere il segreto. */
+    public static function enabled(): bool
+    {
+        return self::env('BLOCKCERT_URL') !== '';
+    }
+
     private static function env(string $name): string
     {
         $value = getenv($name);
