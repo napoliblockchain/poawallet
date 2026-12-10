@@ -3,7 +3,9 @@
  * Dopo il PIN il wallet si apre nel browser; si firmano solo il messaggio di accesso a BlockCert e la transazione
  * certify, ognuno dopo un controllo (WalletKeys.checkSignIn, WalletKeys.checkCertify). Al server vanno solo le firme.
  * Il browser non chiama BlockCert: tutte le richieste passano dal server del wallet.
- * Ultima certificazione (W3): nuova registrazione in BlockCert e stato; il PIN serve solo se BlockCert chiede un accesso.
+ * Schede delle certificazioni (W3, W4), qui e in "Le mie certificazioni": nuova registrazione in BlockCert, stato,
+ * attestato PDF. Il PIN serve solo se BlockCert chiede un accesso. L'attestato si costruisce qui (attestation-pdf.js)
+ * con i dati che il server del wallet prende da BlockCert e confronta con la certificazione salvata.
  */
 $(function () {
     "use strict";
@@ -22,14 +24,15 @@ $(function () {
     var pinModalEl = document.getElementById("certifyPinModal");
     var pinConfirm = document.getElementById("certifyPinConfirm");
     var pinError = document.getElementById("certifyPinError");
-    var lastStatus = document.getElementById("certify-last-status");
-    var lastError = document.getElementById("certify-last-error");
+    // stato ed errore della scheda di una certificazione
+    function cardPart(kind, id) { return document.querySelector("[data-certify-" + kind + "=\"" + id + "\"]"); }
     var documentHash = null;
     var busy = false;
     // wallet aperto dopo il PIN: chi lo ha chiesto riceve { signer, from }; chiuso senza PIN non riceve nulla
     var pendingUnlock = null;
 
     function show(kind, message) {
+        if (!result) return;
         result.replaceChildren();
         if (message === "") return;
         var alert = document.createElement("div");
@@ -40,8 +43,8 @@ $(function () {
 
     function setBusy(value) {
         busy = value;
-        submitButton.disabled = busy || documentHash === null || titleInput.value.trim() === "";
-        document.querySelectorAll("[data-certify-retry], [data-certify-check]").forEach(function (button) { button.disabled = busy; });
+        if (submitButton) submitButton.disabled = busy || documentHash === null || titleInput.value.trim() === "";
+        document.querySelectorAll("[data-certify-retry], [data-certify-check], [data-certify-attestation]").forEach(function (button) { button.disabled = busy; });
     }
 
     function errorOf(xhr) {
@@ -61,7 +64,7 @@ $(function () {
     }
 
     // impronta del file, calcolata qui: solo l'impronta va al server
-    fileInput.addEventListener("change", function () {
+    if (form) fileInput.addEventListener("change", function () {
         documentHash = null;
         hashOutput.textContent = "-";
         show("info", "");
@@ -83,7 +86,7 @@ $(function () {
                 show("danger", options.messages.hashFailed);
             });
     });
-    titleInput.addEventListener("input", function () { setBusy(busy); });
+    if (form) titleInput.addEventListener("input", function () { setBusy(busy); });
 
     // PIN a ogni operazione firmata, come per gli invii; senza PIN si rimanda al profilo per impostarlo
     function unlockWallet() {
@@ -189,7 +192,7 @@ $(function () {
     }
 
     // il server chiede a BlockCert la transazione e la prepara; qui si controlla, si firma e si manda solo la firma
-    form.addEventListener("submit", function (event) {
+    if (form) form.addEventListener("submit", function (event) {
         event.preventDefault();
         if (submitButton.disabled) return;
         var request = { title: titleInput.value.trim(), hash: documentHash };
@@ -223,32 +226,56 @@ $(function () {
         });
     });
 
-    // ultima certificazione: nuova registrazione in BlockCert, stato della richiesta
-    document.querySelectorAll("[data-certify-retry]").forEach(function (button) {
-        button.addEventListener("click", function () {
-            lastError.textContent = "";
-            setBusy(true);
-            withSignIn(options.retryURL, { id: button.getAttribute("data-certify-retry") }).then(function (step) {
-                if (!step.answer.success) throw new Error(step.answer.error || options.messages.failed);
-                location.reload();
-            }).catch(function (error) {
-                lastError.textContent = error.message;
-                setBusy(false);
+    // schede delle certificazioni: nuova registrazione in BlockCert, stato della richiesta, attestato PDF
+    function onCard(kind, url, done) {
+        document.querySelectorAll("[data-certify-" + kind + "]").forEach(function (button) {
+            button.addEventListener("click", function () {
+                var id = button.getAttribute("data-certify-" + kind);
+                var error = cardPart("error", id);
+                error.textContent = "";
+                setBusy(true);
+                withSignIn(url, { id: id }).then(function (step) {
+                    if (!step.answer.success) throw new Error(step.answer.error || options.messages.failed);
+                    return done(id, step.answer);
+                }).then(function () {
+                    setBusy(false);
+                }).catch(function (e) {
+                    error.textContent = e.message;
+                    setBusy(false);
+                });
             });
         });
+    }
+    onCard("retry", options.retryURL, function () { location.reload(); });
+    onCard("check", options.checkURL, function (id, answer) {
+        // esito definitivo salvato dal server: la scheda si ricarica (per una certificazione confermata c'è l'attestato)
+        if (answer.final) {
+            location.reload();
+            return;
+        }
+        cardPart("status", id).textContent = answer.label;
     });
-    document.querySelectorAll("[data-certify-check]").forEach(function (button) {
-        button.addEventListener("click", function () {
-            lastError.textContent = "";
-            setBusy(true);
-            withSignIn(options.checkURL, { id: button.getAttribute("data-certify-check") }).then(function (step) {
-                if (!step.answer.success) throw new Error(step.answer.error || options.messages.failed);
-                lastStatus.textContent = step.answer.label;
-                setBusy(false);
-            }).catch(function (error) {
-                lastError.textContent = error.message;
-                setBusy(false);
-            });
+    onCard("attestation", options.attestationURL, function (id, answer) {
+        // modulo e librerie dal bundle, caricati solo qui; il logo è decorativo
+        return Promise.all([
+            import(options.attestationModule),
+            import(options.pdfLibModule),
+            import(options.qrModule),
+            fetch(options.attestationLogo).then(function (r) { return r.ok ? r.arrayBuffer() : null; }).catch(function () { return null; })
+        ]).then(function (loaded) {
+            return loaded[0].buildAttestationPdf({ data: answer.data, labels: answer.labels, locale: answer.locale },
+                { pdfLib: loaded[1], encode: loaded[2].encode, logoPng: loaded[3] });
+        }).catch(function () {
+            throw new Error(options.messages.attestationFailed);
+        }).then(function (pdf) {
+            var url = URL.createObjectURL(new Blob([pdf.bytes], { type: "application/pdf" }));
+            var link = document.createElement("a");
+            link.href = url;
+            link.download = pdf.fileName;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 10000);
         });
     });
 });

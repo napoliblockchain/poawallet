@@ -1,5 +1,5 @@
 <?php
-// SIP-047 passi W1-W3: accesso a BlockCert, certificazione, stato e nuovi tentativi dal server del wallet. Configurazione, client (credenziale, errori, sessione)
+// SIP-047 passi W1-W4: accesso a BlockCert, certificazione, stato e nuovi tentativi, attestato dal server del wallet. Configurazione, client (credenziale, errori, sessione)
 // e azioni reali di CertifyController con un BlockCert finto (MockTransport). SQLite in memoria, cache array.
 define('YII_DEBUG', false);
 define('YII_ENABLE_ERROR_HANDLER', false);
@@ -420,7 +420,7 @@ check(str_ends_with($transport->flushRequests()[0]->getFullUrl(), '/certificatio
 $last = Certification::find()->where(['id_user' => 7])->orderBy(['id' => SORT_DESC])->one();
 check($last->tx_hash === $TXHASH2 && $last->status === Certification::STATUS_SENT, 'W3 fixture: last certification of the user is the one BlockCert missed');
 $older = Certification::findOne(['tx_hash' => $TXHASH]);
-expectHttp(400, fn() => call('retry', ['id' => $older->id]), 'retry: only the last certification of the user');
+expectHttp(400, fn() => call('retry', ['id' => $older->id]), 'retry: only a certification not yet recorded in BlockCert');
 expectHttp(400, fn() => call('check', ['id' => $last->id]), 'check: refused while the hash is not recorded in BlockCert');
 foreach (['0', '-1', 'x', ''] as $bad) {
     expectHttp(400, fn() => call('retry', ['id' => $bad]), 'retry: refused id ' . json_encode($bad));
@@ -442,15 +442,79 @@ check(call('retry', ['id' => $last->id]) === ['success' => true] && Certificatio
 $sent = $transport->flushRequests()[0];
 check(str_ends_with($sent->getFullUrl(), '/certifications/41/submit') && $sent->getData() === ['txHash' => $TXHASH2], 'retry: the saved tx hash, for the saved request');
 expectHttp(400, fn() => call('retry', ['id' => $last->id]), 'retry: nothing left to record once registered');
-$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'confirmed']));
-check(call('check', ['id' => $last->id]) === ['success' => true, 'status' => 'confirmed', 'label' => 'Certificato'], 'check: confirmed, translated label');
-$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'failed']));
-check(call('check', ['id' => $last->id])['label'] === 'Non certificato: la transazione non è riuscita', 'check: failed, translated label');
+$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'pending_confirmation']));
+$pending = call('check', ['id' => $last->id]);
+check($pending['success'] === true && $pending['final'] === false && Certification::findOne($last->id)->status === Certification::STATUS_REGISTERED,
+    'check: still waiting on the blockchain, row unchanged');
 $transport->appendResponse(fake(401, ['ok' => false]));
 check(call('check', ['id' => $last->id]) === ['success' => false, 'login' => true] && BlockCertSession::get(7, $ADDRESS) === null, 'check: BlockCert session expired, sign in again');
 BlockCertSession::store(7, $ADDRESS, $session);
 $transport->appendResponse(fake(200, ['ok' => true, 'status' => 'hacked']));
 check(call('check', ['id' => $last->id])['success'] === false && Yii::$app->response->statusCode === 502, 'check: unknown status not shown (502)');
+// W4: esito definitivo salvato nel wallet (prima si perdeva ricaricando la pagina)
+$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'failed']));
+check(call('check', ['id' => $last->id]) === ['success' => true, 'status' => 'failed', 'label' => 'Non certificato: la transazione non è riuscita', 'final' => true]
+    && Certification::findOne($last->id)->status === Certification::STATUS_FAILED, 'check: failed saved in the wallet, translated label');
+expectHttp(400, fn() => call('check', ['id' => $last->id]), 'check: nothing left to check once final');
+$transport->appendResponse(fake(200, ['ok' => true, 'status' => 'confirmed']));
+check(call('check', ['id' => $older->id]) === ['success' => true, 'status' => 'confirmed', 'label' => 'Certificato', 'final' => true]
+    && Certification::findOne($older->id)->status === Certification::STATUS_CONFIRMED, 'check: any own certification, confirmed saved in the wallet');
+check(Certification::findOne($older->id)->statusLabel() === 'Certificato' && Certification::findOne($last->id)->statusLabel() === 'Non certificato: la transazione non è riuscita',
+    'Model: saved status shown with the same labels');
+
+// === passo W4: attestato PDF (dati e testi da BlockCert, controllati) ===
+$older = Certification::findOne($older->id);
+$LABELS = array_fill_keys(BlockCertClient::ATTESTATION_LABELS, 'Testo');
+$attestation = static fn(array $data = [], array $labels = []) => fake(200, ['ok' => true, 'locale' => 'it', 'labels' => $labels + $LABELS, 'data' => $data + [
+    'requestId' => (int) $older->request_id, 'title' => $older->title, 'documentType' => 'Generico', 'documentTypeIsSystem' => true,
+    'documentHash' => $older->document_hash, 'walletAddress' => $ADDRESS, 'chainId' => 'eip155:2118', 'chainName' => 'Napoli Blockchain',
+    'numericChainId' => 2118, 'contractAddress' => $REGISTRY, 'txHash' => $older->tx_hash, 'blockNumber' => 99, 'certifiedAt' => 1765360000,
+    'certificationId' => '5', 'verifyUrl' => 'https://blockcert.example/verify?chain=eip155%3A2118&tx=' . $older->tx_hash, 'explorerUrl' => null,
+]]);
+$transport->flushRequests();
+$transport->appendResponse($attestation());
+$got = $client->attestation($session, (int) $older->request_id, 'it-IT');
+$sent = $transport->flushRequests()[0];
+check($sent->getMethod() === 'GET' && str_ends_with($sent->getFullUrl(), '/certifications/' . $older->request_id . '/attestation')
+    && $sent->getHeaders()->get('authorization') === 'Bearer ' . $TOKEN && $sent->getHeaders()->get('accept-language') === 'it'
+    && $sent->getCookies()->get(BlockCertClient::SESSION_COOKIE)->value === $session, 'Client: GET attestation with credential, session and language');
+check($got['locale'] === 'it' && $got['data']['certificationId'] === '5' && !array_key_exists('documentTypeIsSystem', $got['data'])
+    && count($got['labels']) === count(BlockCertClient::ATTESTATION_LABELS), 'Client: only the expected fields and labels');
+foreach ([
+    'transaction hash' => [['txHash' => '0x12'], []], 'verify link not https' => [['verifyUrl' => 'javascript:alert(1)'], []],
+    'request id' => [['requestId' => 999], []], 'control character' => [['title' => "a\x07b"], []], 'missing label' => [[], ['noteText' => null]],
+] as $what => [$data, $labels]) {
+    $transport->appendResponse($attestation($data, $labels));
+    check($reason(fn() => $client->attestation($session, (int) $older->request_id, 'it-IT')) === BlockCertException::UNAVAILABLE, 'Client: attestation refused, ' . $what);
+}
+$transport->flushRequests();
+expectHttp(400, fn() => call('attestation', ['id' => $last->id]), 'attestation: only for a confirmed certification');
+asUser(8);
+expectHttp(400, fn() => call('attestation', ['id' => $older->id]), "attestation: another user's certification refused");
+asUser(7);
+BlockCertSession::clear(7);
+check(call('attestation', ['id' => $older->id]) === ['success' => false, 'login' => true] && $transport->flushRequests() === [], 'attestation: without a BlockCert session the browser is asked to sign in');
+BlockCertSession::store(7, $ADDRESS, $session);
+$transport->appendResponse($attestation());
+$answer = call('attestation', ['id' => $older->id]);
+check($answer['success'] === true && $answer['data']['txHash'] === $older->tx_hash && $answer['data']['verifyUrl'] === 'https://blockcert.example/verify?chain=eip155%3A2118&tx=' . $older->tx_hash
+    && $answer['labels']['title'] === 'Testo' && $answer['locale'] === 'it', 'attestation: data and labels for the browser');
+foreach ([
+    'another transaction' => ['txHash' => '0x' . str_repeat('77', 32)], 'another document' => ['documentHash' => str_repeat('77', 32)],
+    'another wallet' => ['walletAddress' => '0x' . str_repeat('77', 20)], 'another registry' => ['contractAddress' => '0x' . str_repeat('77', 20)],
+    'verification elsewhere' => ['verifyUrl' => 'https://evil.example/verify?tx=1'],
+] as $what => $data) {
+    $transport->appendResponse($attestation($data));
+    $bad = call('attestation', ['id' => $older->id]);
+    check($bad['success'] === false && Yii::$app->response->statusCode === 502 && !isset($bad['data']), 'attestation: refused, ' . $what);
+}
+$transport->appendResponse(fake(409, ['ok' => false, 'error' => 'x']));
+check(call('attestation', ['id' => $older->id])['success'] === false && Yii::$app->response->statusCode === 409, 'attestation: BlockCert cannot confirm it on the chain now (409)');
+$transport->appendResponse(fake(401, ['ok' => false]));
+check(call('attestation', ['id' => $older->id]) === ['success' => false, 'login' => true] && BlockCertSession::get(7, $ADDRESS) === null, 'attestation: BlockCert session expired, sign in again');
+BlockCertSession::store(7, $ADDRESS, $session);
+expectHttp(405, fn() => call('attestation', [], 'GET'), 'attestation: POST only');
+expectHttp(400, fn() => call('attestation', ['id' => $older->id], 'POST', false), 'attestation: CSRF token required');
 expectHttp(405, fn() => call('retry', [], 'GET'), 'retry: POST only');
 expectHttp(405, fn() => call('check', [], 'GET'), 'check: POST only');
 expectHttp(400, fn() => call('retry', ['id' => $last->id], 'POST', false), 'retry: CSRF token required');

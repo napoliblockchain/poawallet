@@ -634,6 +634,14 @@ bisogna effettuare il login da ciascuno, effettuare l\'abilitazione ed assicurar
     'Waiting for the transaction' => 'In attesa della transazione',
     'Waiting for confirmation on the blockchain' => 'In attesa di conferma sulla blockchain',
     'Certified' => 'Certificato',
+    // SIP-047 passo W4: elenco delle certificazioni e attestato PDF
+    'My certifications' => 'Le mie certificazioni',
+    'My certifications ({n})' => 'Le mie certificazioni ({n})',
+    'No certifications yet.' => 'Nessuna certificazione.',
+    'Download attestation (PDF)' => 'Scarica attestato (PDF)',
+    'The attestation cannot be created on this device. Please try again.' => "Non è possibile creare l'attestato su questo dispositivo. Riprova.",
+    'BlockCert cannot confirm this certification on the blockchain now. Please try again later.' => 'BlockCert ora non riesce a confermare questa certificazione sulla blockchain. Riprova più tardi.',
+    'BlockCert sent an attestation that does not match this certification.' => 'BlockCert ha inviato un attestato che non corrisponde a questa certificazione.',
     'Not certified: the transaction failed' => 'Non certificato: la transazione non è riuscita',
     'Unknown' => 'Sconosciuto',
 ];
