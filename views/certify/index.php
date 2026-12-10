@@ -6,10 +6,12 @@ use yii\helpers\Url;
 
 use app\assets\CertifyAsset;
 use app\components\WebApp;
+use app\models\Certification;
 
 /* @var $this yii\web\View */
 /* @var $config object BlockCertConfig::get() (origin, domain, registry) */
 /* @var $chainId int */
+/* @var $last app\models\Certification|null ultima certificazione inviata dall'utente (solo stato di lavoro) */
 
 $this->title = Yii::t('app', 'Certify a document');
 // SIP-047: impronta calcolata nel browser, firma nel browser dopo il PIN; script in web/bundles/certify (niente JS inline)
@@ -21,6 +23,8 @@ $options = [
     'loginURL' => Url::to(['/certify/login']),
     'requestURL' => Url::to(['/certify/request']),
     'submitURL' => Url::to(['/certify/submit']),
+    'retryURL' => Url::to(['/certify/retry']),
+    'checkURL' => Url::to(['/certify/check']),
     'domain' => $config->domain,
     'origin' => $config->origin,
     'registry' => $config->registry,
@@ -35,13 +39,40 @@ $options = [
         'hashing' => Yii::t('app', 'Calculating the fingerprint...'),
         'hashFailed' => Yii::t('app', 'The file cannot be read on this device.'),
         'working' => Yii::t('app', 'Certifying the document...'),
-        'registered' => Yii::t('app', 'Document certified: the transaction is on its way to the blockchain and BlockCert will confirm it.'),
-        'sentOnly' => Yii::t('app', 'The transaction was sent, but BlockCert could not record it yet. It will be recorded on the next attempt.'),
         'alreadyOnChain' => Yii::t('app', 'This document was already certified on the blockchain with your wallet: BlockCert has linked it.'),
     ],
 ];
 ?>
 <div class="certify-page" id="certify-page" data-options="<?= Html::encode(Json::encode($options)) ?>">
+    <?php if ($last !== null): ?>
+    <?php $registered = $last->status === Certification::STATUS_REGISTERED ?>
+    <div class="card mb-3" id="certify-last">
+        <div class="card-header"><h2 class="card-title"><i class="fas fa-history me-2 text-primary" aria-hidden="true"></i><?= Html::encode(Yii::t('app', 'Last certification')) ?></h2></div>
+        <div class="card-body">
+            <dl class="row mb-0">
+                <dt class="col-4 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Title')) ?></dt><dd class="col-8 text-break"><?= Html::encode($last->title) ?></dd>
+                <dt class="col-4 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Date')) ?></dt><dd class="col-8"><?= Html::encode(Yii::$app->formatter->asDatetime($last->created_at)) ?></dd>
+                <dt class="col-4 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Fingerprint (SHA-256)')) ?></dt><dd class="col-8 font-monospace text-break small"><?= Html::encode($last->document_hash) ?></dd>
+                <dt class="col-4 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Transaction')) ?></dt><dd class="col-8 font-monospace text-break small"><?= Html::encode($last->tx_hash) ?></dd>
+                <dt class="col-4 text-secondary fw-normal"><?= Html::encode(Yii::t('app', 'Status')) ?></dt>
+                <dd class="col-8 mb-0" id="certify-last-status" aria-live="polite"><?= Html::encode($registered
+                    ? Yii::t('app', 'Recorded in BlockCert')
+                    : Yii::t('app', 'Sent to the blockchain, not yet recorded in BlockCert')) ?></dd>
+            </dl>
+            <p class="text-danger mt-2 mb-0" id="certify-last-error" role="alert"></p>
+        </div>
+        <div class="card-footer d-flex flex-wrap gap-2">
+            <?php if ($registered): ?>
+                <button type="button" class="btn btn-outline-primary" data-certify-check="<?= (int) $last->id ?>"><i class="fas fa-sync-alt me-2" aria-hidden="true"></i><?= Html::encode(Yii::t('app', 'Check status')) ?></button>
+            <?php else: ?>
+                <button type="button" class="btn btn-primary" data-certify-retry="<?= (int) $last->id ?>"><i class="fas fa-redo me-2" aria-hidden="true"></i><?= Html::encode(Yii::t('app', 'Record in BlockCert')) ?></button>
+            <?php endif ?>
+            <?= Html::a('<i class="fas fa-search me-2" aria-hidden="true"></i>' . Html::encode(Yii::t('app', 'Public verification')),
+                $config->origin . '/verify?' . http_build_query(['chain' => 'eip155:' . $chainId, 'tx' => $last->tx_hash]),
+                ['class' => 'btn btn-outline-secondary', 'target' => '_blank', 'rel' => 'noopener noreferrer']) ?>
+        </div>
+    </div>
+    <?php endif ?>
     <div class="card mb-3">
         <div class="card-header"><h2 class="card-title"><i class="fas fa-stamp me-2 text-primary" aria-hidden="true"></i><?= Html::encode(Yii::t('app', 'Certify a document')) ?></h2></div>
         <div class="card-body">
