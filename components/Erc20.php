@@ -569,6 +569,37 @@ class Erc20 extends Component
             . str_pad(gmp_strval(gmp_init($units, 10), 16), 64, '0', STR_PAD_LEFT) . self::paymentReference($reference);
     }
 
+    /** selettore di certify(bytes32) del registro BlockCert (SIP-047) */
+    public const CERTIFY_SELECTOR = '0x24c74c78';
+
+    /** Dati di certify(hash) del registro BlockCert: SIP-047, controllati dal server e dal browser prima della firma. */
+    public static function certifyData(string $documentHash): string
+    {
+        if (preg_match('/^[0-9a-fA-F]{64}$/D', $documentHash) !== 1) {
+            throw new \InvalidArgumentException('invalid_document_hash');
+        }
+        return self::CERTIFY_SELECTOR . strtolower($documentHash);
+    }
+
+    /**
+     * Gas stimato dal nodo per una chiamata del mittente; null se il nodo la rifiuta (per esempio un revert del
+     * contratto: documento già certificato, registro in pausa).
+     */
+    public function estimateGas(string $from, string $to, string $data): ?string
+    {
+        $settings = Settings::poa($this->user_id);
+        $web3 = new Web3(new HttpProvider($settings->blockchain->url));
+        $gas = null;
+        $web3->eth->estimateGas(['from' => $from, 'to' => $to, 'value' => '0x0', 'data' => $data], function ($err, $result) use (&$gas) {
+            if ($err === null && $result instanceof \phpseclib\Math\BigInteger) {
+                $gas = $result->toString();
+            } elseif ($err === null && is_object($result) && isset($result->value)) {
+                $gas = gmp_strval($result->value);
+            }
+        });
+        return $gas !== null && preg_match('/^[1-9][0-9]{0,9}$/D', $gas) === 1 ? $gas : null;
+    }
+
     /** hash EIP-155 da firmare per una transazione legacy (campi come in signTransaction), esadecimale senza 0x */
     public static function signingHash(array $tx, int $chainId): string
     {

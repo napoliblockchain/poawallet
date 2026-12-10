@@ -275,6 +275,80 @@ check($api('prepare', ['to' => '0x' . strtoupper(substr($holder, 2)), 'amount' =
 $db->createCommand()->delete('transactions', ['id_user' => $userId])->execute();
 $db->createCommand()->delete('mp_users', ['id' => $otherUserId])->execute();
 
+// --- SIP-047 passo W2: certificazione, BlockCert finto (MockTransport), chain vera ---
+// registro = un indirizzo qualsiasi: qui conta il percorso del wallet (preparazione, firma, verifica, invio, mining);
+// il contratto BlockCertRegistry si prova nel suo repository.
+class ChainCertifyController extends app\controllers\CertifyController
+{
+    public static ?yii\httpclient\MockTransport $transport = null;
+    protected function client(object $config): app\components\BlockCertClient
+    {
+        return new app\components\BlockCertClient($config, self::$transport);
+    }
+}
+$bcToken = sys_get_temp_dir() . '/chain-blockcert-' . bin2hex(random_bytes(4));
+file_put_contents($bcToken, bin2hex(random_bytes(24)));
+$registry = '0x' . bin2hex(random_bytes(20));
+putenv('BLOCKCERT_URL=https://blockcert.example');
+putenv("BLOCKCERT_REGISTRY_ADDRESS=$registry");
+putenv("BLOCKCERT_SERVICE_TOKEN_FILE=$bcToken");
+$bcReply = function (int $status, array $json) {
+    $response = new yii\httpclient\Response(['format' => yii\httpclient\Client::FORMAT_JSON]);
+    $response->setHeaders(['http-code' => (string) $status, 'content-type' => 'application/json']);
+    $response->setContent(json_encode($json));
+    return $response;
+};
+$certApi = function (string $action, array $post) use ($app) {
+    $_SERVER['REQUEST_METHOD'] = 'POST';
+    $_POST = $post;
+    $app->request->setBodyParams($post);
+    $app->request->enableCsrfValidation = false;
+    $app->response->clear();
+    $controller = new ChainCertifyController('certify', $app);
+    $app->controller = $controller;
+    try { return $controller->runAction($action); }
+    finally { $_SERVER['REQUEST_METHOD'] = 'GET'; $app->request->enableCsrfValidation = true; }
+};
+ChainCertifyController::$transport = $bcTransport = new yii\httpclient\MockTransport();
+app\components\BlockCertSession::store($userId, $holder, str_repeat('s', 64));
+$docHash = hash('sha256', 'chain-it ' . bin2hex(random_bytes(8)));
+$bcTx = ['chainId' => '0x' . dechex((int) $tts['chainId']), 'from' => strtolower($holder), 'to' => $registry, 'value' => '0x0', 'data' => '0x24c74c78' . $docHash];
+$bcPrepare = function () use ($bcTransport, $bcReply, $bcTx) {
+    $bcTransport->appendResponse($bcReply(200, ['ok' => true, 'requestId' => 77, 'deduplicated' => false]));
+    $bcTransport->appendResponse($bcReply(200, ['ok' => true, 'chain' => [], 'tx' => $bcTx]));
+};
+$bcPrepare();
+$certPrepared = $certApi('request', ['title' => 'Verbale chain-it', 'hash' => $docHash]);
+check($certPrepared['success'] === true && $certPrepared['to'] === $registry && $certPrepared['data'] === '0x24c74c78' . $docHash
+    && (int) $certPrepared['nonce'] === hexdec(rpc('eth_getTransactionCount', [$holder, 'pending'])) && (int) $certPrepared['gasLimit'] >= 21000
+    && (int) $certPrepared['gasLimit'] <= 500000, 'certify/request: certify prepared with pending nonce and gas estimated by the node');
+// una sola operazione alla volta: l'invio preparato prima della certificazione non si può più inviare
+$bcTransport->flushRequests();
+$staleSend = $api('prepare', ['to' => $recipient, 'amount' => '0.01', 'memo' => '']);
+$bcPrepare();
+$certPrepared = $certApi('request', ['title' => 'Verbale chain-it', 'hash' => $docHash]);
+check($httpCode(fn() => $api('submit', $signPrepared($staleSend, $holderKey))) === 400, 'one signed operation at a time: a send prepared before the certification is gone');
+$bcTransport->flushRequests();
+$bcTransport->appendResponse($bcReply(200, ['ok' => true]));
+$certDone = $certApi('submit', $signPrepared($certPrepared, $holderKey));
+check($certDone['success'] === true && $certDone['registered'] === true, 'certify/submit: signed certify sent and registered in BlockCert');
+$certReceipt = waitReceipt($certDone['txHash'], $erc20);
+$certOnChain = rpc('eth_getTransactionByHash', [$certDone['txHash']]);
+check($certReceipt->status === '0x1' && strtolower($certOnChain['from']) === strtolower($holder) && strtolower($certOnChain['to']) === $registry
+    && $certOnChain['input'] === '0x24c74c78' . $docHash && hexdec($certOnChain['value']) === 0, 'certify/submit: mined, exactly certify(hash) from the wallet to the registry');
+check($bcTransport->flushRequests()[0]->getData() === ['txHash' => $certDone['txHash']], 'certify/submit: BlockCert received the hash of the mined transaction');
+$certRow = app\models\Certification::findOne(['tx_hash' => $certDone['txHash']]);
+check($certRow !== null && (int) $certRow->id_user === $userId && (int) $certRow->request_id === 77 && $certRow->status === 'registered',
+    'certify/submit: working row saved in MySQL (status registered)');
+$bcPrepare();
+$certPrepared = $certApi('request', ['title' => 'Verbale chain-it', 'hash' => $docHash]);
+check($httpCode(fn() => $certApi('submit', $signPrepared($certPrepared, bin2hex(random_bytes(32))))) === 403, 'certify/submit: signature of another key refused by ecrecover');
+$db->createCommand()->delete('certification', ['id_user' => $userId])->execute();
+unlink($bcToken);
+putenv('BLOCKCERT_URL');
+putenv('BLOCKCERT_REGISTRY_ADDRESS');
+putenv('BLOCKCERT_SERVICE_TOKEN_FILE');
+
 // --- faucet gas (rete zerogas) ---
 Yii::$app->params['sealer_account_3'] = $holder;
 Yii::$app->params['sealer_prvkey_3'] = $holderKey;
