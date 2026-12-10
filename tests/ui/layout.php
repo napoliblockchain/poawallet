@@ -7,10 +7,14 @@ error_reporting(E_ALL);
 // avvisi ed errori diventano eccezioni; le deprecazioni delle librerie (es. bacon-qr-code) restano come in produzione
 set_error_handler(static function ($severity, $message, $file, $line) {
     if (in_array($severity, [E_DEPRECATED, E_USER_DEPRECATED], true)) return true;
+    // avvisi silenziati con @ nelle librerie (es. filemtime di Yii sugli asset): come in produzione
+    if ((error_reporting() & $severity) === 0) return false;
     throw new ErrorException($message, 0, $severity, $file, $line);
 });
 define('YII_DEBUG', false);
 define('YII_ENV', 'test');
+// senza il gestore di Yii: con YII_ENV=test un'eccezione darebbe una pagina 500 e codice di uscita 0 (test "verde")
+define('YII_ENABLE_ERROR_HANDLER', false);
 $root = dirname(__DIR__, 2);
 require $root . '/vendor/autoload.php';
 require $root . '/vendor/yiisoft/yii2/Yii.php';
@@ -226,7 +230,7 @@ check(is_array($options) && $options['requestURL'] === '/certify/request' && $op
     && $options['domain'] === 'blockcert.example' && $options['registry'] === '0x' . str_repeat('ab', 20) && $options['chainId'] === (string) $tts['chainId'],
     'Certify: page options (endpoints, BlockCert domain, registry, chain)');
 check(!str_contains($certify, str_repeat('t', 48)), 'Certify: wallet credential never in the page');
-check(!str_contains($certify, 'id="certify-last"'), 'Certify: no last-certification card before the first certification');
+check(!str_contains($certify, 'data-certification='), 'Certify: no last-certification card before the first certification');
 // SIP-047 passo W3: ultima certificazione con stato, nuovo tentativo o controllo, verifica pubblica
 $lastTx = '0x' . str_repeat('9a', 32);
 $db->createCommand()->insert('certification', ['id_user' => $userId, 'request_id' => 12, 'title' => '<i>Verbale</i>', 'document_hash' => str_repeat('ef', 32),
@@ -234,7 +238,7 @@ $db->createCommand()->insert('certification', ['id_user' => $userId, 'request_id
 $lastId = (int) $db->getLastInsertID();
 $certify = $render('certify/index');
 $csp($certify, 'certify/index (last certification)');
-check(str_contains($certify, 'id="certify-last"') && str_contains($certify, 'data-certify-retry="' . $lastId . '"') && !str_contains($certify, 'data-certify-check=')
+check(str_contains($certify, 'data-certification="' . $lastId . '"') && str_contains($certify, 'Last certification') && str_contains($certify, 'data-certify-retry="' . $lastId . '"') && !str_contains($certify, 'data-certify-check=')
     && str_contains($certify, 'not yet recorded in BlockCert') && str_contains($certify, $lastTx) && !str_contains($certify, '<i>Verbale</i>')
     && str_contains($certify, '&lt;i&gt;Verbale&lt;/i&gt;'), 'Certify: hash not recorded in BlockCert, retry button, encoded title');
 check(str_contains($certify, 'href="https://blockcert.example/verify?chain=eip155%3A' . $tts['chainId'] . '&amp;tx=' . $lastTx . '"'), 'Certify: link to the public verification of the transaction');
@@ -242,6 +246,33 @@ $db->createCommand()->update('certification', ['status' => 'registered'], ['id' 
 $certify = $render('certify/index');
 check(str_contains($certify, 'data-certify-check="' . $lastId . '"') && !str_contains($certify, 'data-certify-retry=') && str_contains($certify, 'Recorded in BlockCert'),
     'Certify: recorded in BlockCert, check-status button');
+// SIP-047 passo W4: stato salvato, attestato PDF per le confermate, elenco "Le mie certificazioni"
+check(str_contains($certify, 'href="/certify/list"') && str_contains($certify, 'My certifications (1)'), 'Certify: link to all my certifications, with the count');
+$db->createCommand()->update('certification', ['status' => 'confirmed'], ['id' => $lastId])->execute();
+$certify = $render('certify/index');
+check(str_contains($certify, 'data-certify-attestation="' . $lastId . '"') && !str_contains($certify, 'data-certify-check=') && str_contains($certify, '>Certified<'),
+    'Certify: confirmed status kept after reload, attestation download');
+preg_match('/data-options="([^"]*)"/', $certify, $options);
+$options = json_decode(html_entity_decode($options[1] ?? '', ENT_QUOTES), true);
+check($options['attestationURL'] === '/certify/attestation' && $options['attestationModule'] === '/bundles/certify/attestation-pdf.js'
+    && $options['pdfLibModule'] === '/bundles/certify/vendor/pdf-lib.esm.min.js' && $options['qrModule'] === '/bundles/certify/vendor/uqr.js',
+    'Certify: attestation endpoint and same-origin PDF modules');
+foreach (['attestation-pdf.js', 'vendor/pdf-lib.esm.min.js', 'vendor/uqr.js', 'blockcert-icon-96.png', 'vendor/pdf-lib.LICENSE.md', 'vendor/uqr.LICENSE'] as $file) {
+    check(is_file(Yii::getAlias('@webroot/bundles/certify/' . $file)), 'Certify: bundle file ' . $file);
+}
+$db->createCommand()->insert('certification', ['id_user' => $userId, 'request_id' => 13, 'title' => 'Secondo <b>documento</b>', 'document_hash' => str_repeat('01', 32),
+    'tx_hash' => '0x' . str_repeat('8b', 32), 'status' => 'failed', 'created_at' => time() + 1, 'updated_at' => time() + 1])->execute();
+$newerId = (int) $db->getLastInsertID();
+$list = $render('certify/list');
+$csp($list, 'certify/list');
+check(strpos($list, 'data-certification="' . $newerId . '"') < strpos($list, 'data-certification="' . $lastId . '"')
+    && str_contains($list, 'Secondo &lt;b&gt;documento&lt;/b&gt;') && !str_contains($list, '<b>documento</b>'), 'Certify list: newest first, encoded titles');
+check(str_contains($list, 'Not certified: the transaction failed') && str_contains($list, 'data-certify-attestation="' . $lastId . '"')
+    && !str_contains($list, 'data-certify-attestation="' . $newerId . '"') && str_contains($list, '/bundles/certify/certify.js') && str_contains($list, 'id="certifyPinModal"'),
+    'Certify list: status of each certification, attestation only when confirmed, same script and PIN dialog');
+$db->createCommand()->delete('certification', ['id_user' => $userId])->execute();
+$empty = $render('certify/list');
+check(str_contains($empty, 'No certifications yet.') && !str_contains($render('certify/index'), 'href="/certify/list"'), 'Certify list: empty list; no link before the first certification');
 $db->createCommand()->delete('certification', ['id_user' => $userId])->execute();
 unlink($blockcertToken);
 putenv('BLOCKCERT_URL');
