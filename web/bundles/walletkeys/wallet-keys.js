@@ -96,6 +96,21 @@
         return true;
     }
 
+    // SIP-047: certify(impronta) sul registro BlockCert configurato nel wallet, dal wallet dell'utente, senza valore.
+    // L'impronta è quella calcolata qui dal file: se il server o BlockCert la cambiano, non si firma.
+    function checkCertify(prepared, expected) {
+        if (!/^[0-9a-f]{64}$/.test(String(expected.hash))) throw new Error("invalid_hash");
+        var checks = [
+            String(prepared.from).toLowerCase() === String(expected.from).toLowerCase(),
+            String(prepared.to).toLowerCase() === String(expected.registry).toLowerCase(),
+            BigInt(prepared.chainId) === BigInt(expected.chainId),
+            BigInt(prepared.value) === 0n,
+            String(prepared.data).toLowerCase() === "0x24c74c78" + expected.hash,
+        ];
+        if (checks.indexOf(false) !== -1) throw new Error("prepared_mismatch");
+        return true;
+    }
+
     // firma della transazione preparata: al server tornano solo r, s, v
     function sign(wallet, prepared) {
         var tx = ethers.Transaction.from({
@@ -112,6 +127,37 @@
         return { r: signature.r, s: signature.s, v: signature.v };
     }
 
+    // SIP-047: messaggio di accesso a BlockCert (Sign-In with Ethereum, formato EIP-4361 di BlockCert).
+    // Firmato solo se è per il dominio BlockCert configurato, l'indirizzo dell'utente e la chain del wallet,
+    // con scadenza vicina e nessun campo in più: un messaggio diverso non viene firmato.
+    var SIGNIN_FIELDS = ['URI', 'Version', 'Chain ID', 'Nonce', 'Issued At', 'Expiration Time'];
+    function checkSignIn(message, expected, nowMs) {
+        var fail = function () { throw new Error('signin_mismatch'); };
+        var now = nowMs === undefined ? Date.now() : nowMs;
+        if (typeof message !== 'string' || message.length > 2000 || /[\r\u0000-\u0009\u000b-\u001f\u007f]/.test(message)) fail();
+        var lines = message.split('\n');
+        if (lines.length !== 11 || lines[0] !== expected.domain + ' wants you to sign in with your Ethereum account:') fail();
+        if (!ethers.isAddress(lines[1]) || lines[1].toLowerCase() !== String(expected.address).toLowerCase()) fail();
+        if (lines[2] !== '' || lines[3] === '' || lines[3].length > 300 || lines[4] !== '') fail();
+        var fields = {};
+        for (var i = 0; i < SIGNIN_FIELDS.length; i++) {
+            var prefix = SIGNIN_FIELDS[i] + ': ';
+            if (lines[5 + i].indexOf(prefix) !== 0) fail();
+            fields[SIGNIN_FIELDS[i]] = lines[5 + i].slice(prefix.length);
+        }
+        if (fields['URI'] !== expected.uri || fields['Version'] !== '1' || fields['Chain ID'] !== String(expected.chainId)) fail();
+        if (!/^[A-Za-z0-9]{8,256}$/.test(fields['Nonce'])) fail();
+        var issued = Date.parse(fields['Issued At']);
+        var expires = Date.parse(fields['Expiration Time']);
+        if (!(issued <= now + 5 * 60000) || !(expires > now) || !(expires <= now + 15 * 60000)) fail();
+        return true;
+    }
+
+    // firma EIP-191 del messaggio di accesso già controllato
+    function signMessage(wallet, message) {
+        return wallet.signMessageSync(message);
+    }
+
     global.WalletKeys = {
         PATH: PATH,
         normalizeSeed: normalizeSeed,
@@ -121,6 +167,9 @@
         lock: lock,
         open: open,
         checkPrepared: checkPrepared,
+        checkCertify: checkCertify,
         sign: sign,
+        checkSignIn: checkSignIn,
+        signMessage: signMessage,
     };
 })(window);
